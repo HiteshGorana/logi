@@ -29,6 +29,8 @@ bool reprog_set_divert(hid_endpoint_t *ep, uint8_t dev_idx,
 
 static void run_action(reprog_state_t *st, action_kind_t act) {
     if (act == ACTION_NONE) return;
+    printf("[reprog] Triggering action %d\n", (int)act);
+    fflush(stdout);
     if (act == ACTION_SMARTSHIFT_TOGGLE) {
         smartshift_state_t ss = mx_master_get_smartshift(st->ep, st->dev_idx);
         if (ss.supported) {

@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MAX_ENDPOINTS 16
@@ -34,6 +35,7 @@ static size_t g_reprog_count = 0;
 static bool g_thumbwheel_volume = false;
 static bool g_thumbwheel_invert = false;
 static bool g_invert_mouse_scroll = false;
+static time_t g_last_reload = 0;
 
 static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
                                 CGEventRef event, void *refcon) {
@@ -153,6 +155,7 @@ static void daemon_close_endpoints(void) {
 }
 
 static void daemon_reload(const char *cfg_path) {
+    g_last_reload = time(NULL);
     daemon_close_endpoints();
 
     logid_config_t cfg;
@@ -274,6 +277,9 @@ static void hotplug_cb(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef dev
     (void)res;
     (void)sender;
     (void)dev;
+    /* IOHIDManager fires matching callbacks immediately on startup for already-attached devices;
+     * debounce reloads within 3 seconds of the last reload. */
+    if (time(NULL) - g_last_reload < 3) return;
     printf("[daemon] Logitech device connected; reloading...\n");
     fflush(stdout);
     usleep(500000);
