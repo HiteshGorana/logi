@@ -1,5 +1,6 @@
 #include "tile.h"
 #include "inject.h"
+#include "overlay.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <ctype.h>
@@ -736,40 +737,22 @@ void tile_snap_on_mouse_down(CGPoint pt) {
     }
 }
 
-void tile_snap_on_mouse_drag(CGPoint pt) {
-    if (!g_snap_tracking || g_snap_is_window_drag || !g_snap_have_win_origin) return;
-    double dx = fabs(pt.x - g_snap_down_pt.x);
-    double dy = fabs(pt.y - g_snap_down_pt.y);
-    if (dx < 10.0 && dy < 10.0) return;
-
-    /* Confirm the focused window actually moved (ignore text selection / file drags) */
-    AXUIElementRef app = NULL, win = NULL;
-    if (get_focused_window(&app, &win, NULL)) {
-        CGRect f;
-        if (ax_get_frame(win, &f)) {
-            if (fabs(f.origin.x - g_snap_win_start_origin.x) > 4.0 ||
-                fabs(f.origin.y - g_snap_win_start_origin.y) > 4.0) {
-                g_snap_is_window_drag = true;
-            }
-        }
-        CFRelease(win);
-        CFRelease(app);
-    }
-}
-
-static tile_action_t snap_action_for_point(CGPoint pt) {
+static tile_action_t snap_action_for_point(CGPoint pt, CGRect *out_usable) {
     CGDirectDisplayID disps[8];
     uint32_t dcount = get_displays(disps, 8);
     if (dcount == 0) return TILE_NONE;
 
-    CGRect b = CGDisplayBounds(disps[0]);
+    CGDirectDisplayID hit = disps[0];
+    CGRect b = CGDisplayBounds(hit);
     for (uint32_t i = 0; i < dcount; i++) {
         CGRect db = CGDisplayBounds(disps[i]);
         if (CGRectContainsPoint(db, pt)) {
+            hit = disps[i];
             b = db;
             break;
         }
     }
+    if (out_usable) *out_usable = display_usable_rect(hit);
 
     const double edge = 14.0;
     const double corner = 48.0;
@@ -795,14 +778,51 @@ static tile_action_t snap_action_for_point(CGPoint pt) {
     return TILE_NONE;
 }
 
+void tile_snap_on_mouse_drag(CGPoint pt, int gap_px) {
+    if (!g_snap_tracking || !g_snap_have_win_origin) return;
+
+    if (!g_snap_is_window_drag) {
+        double dx = fabs(pt.x - g_snap_down_pt.x);
+        double dy = fabs(pt.y - g_snap_down_pt.y);
+        if (dx < 10.0 && dy < 10.0) return;
+
+        /* Confirm the focused window actually moved (ignore text selection / file drags) */
+        AXUIElementRef app = NULL, win = NULL;
+        if (get_focused_window(&app, &win, NULL)) {
+            CGRect f;
+            if (ax_get_frame(win, &f)) {
+                if (fabs(f.origin.x - g_snap_win_start_origin.x) > 4.0 ||
+                    fabs(f.origin.y - g_snap_win_start_origin.y) > 4.0) {
+                    g_snap_is_window_drag = true;
+                }
+            }
+            CFRelease(win);
+            CFRelease(app);
+        }
+    }
+
+    if (g_snap_is_window_drag) {
+        CGRect scr = CGRectZero;
+        tile_action_t act = snap_action_for_point(pt, &scr);
+        if (act != TILE_NONE && k_specs[act].is_grid) {
+            const tile_spec_t *sp = &k_specs[act];
+            CGRect preview = grid_rect(scr, sp->fx, sp->fy, sp->fw, sp->fh, gap_px > 0 ? gap_px : 6);
+            overlay_show(preview);
+        } else {
+            overlay_hide();
+        }
+    }
+}
+
 tile_action_t tile_snap_on_mouse_up(CGPoint pt, int gap_px) {
     bool was_drag = g_snap_tracking && g_snap_is_window_drag;
     g_snap_tracking = false;
     g_snap_is_window_drag = false;
     g_snap_have_win_origin = false;
+    overlay_hide();
     if (!was_drag) return TILE_NONE;
 
-    tile_action_t act = snap_action_for_point(pt);
+    tile_action_t act = snap_action_for_point(pt, NULL);
     if (act != TILE_NONE) {
         tile_execute(act, gap_px);
     }

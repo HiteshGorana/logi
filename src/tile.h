@@ -171,7 +171,7 @@ tile_action_t tile_match_keydown(CGKeyCode keycode, CGEventFlags flags,
 
 /* Drag-to-edge Snap Area state hooks (called from CGEventTap on mouse down/drag/up). */
 void tile_snap_on_mouse_down(CGPoint pt);
-void tile_snap_on_mouse_drag(CGPoint pt);
+void tile_snap_on_mouse_drag(CGPoint pt, int gap_px);
 tile_action_t tile_snap_on_mouse_up(CGPoint pt, int gap_px);
 
 #endif /* TILE_H */

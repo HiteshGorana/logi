@@ -93,7 +93,7 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
     }
     if (type == kCGEventLeftMouseDragged) {
         if (g_tiling_enabled && g_tiling_snap_areas) {
-            tile_snap_on_mouse_drag(CGEventGetLocation(event));
+            tile_snap_on_mouse_drag(CGEventGetLocation(event), g_tiling_gap);
         }
         return event;
     }
