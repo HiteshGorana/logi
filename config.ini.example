@@ -19,7 +19,7 @@ backlight_level = 3             # 0..7
 
 [gestures]
 threshold = 50
-click = mission_control
+click = space_next_loop         # cycles desktops in a loop: 1 -> 2 -> ... -> 1
 up = mission_control
 down = app_expose
 left = space_right

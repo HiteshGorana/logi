@@ -3,7 +3,9 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <IOKit/hidsystem/IOHIDLib.h>
 #include <IOKit/hidsystem/ev_keymap.h>
+#include <dlfcn.h>
 #include <string.h>
+#include <unistd.h>
 
 /* macOS virtual keycodes (HIToolbox/Events.h) */
 #define VK_C          0x08
@@ -21,6 +23,7 @@ action_kind_t action_parse(const char *name) {
     if (strcasecmp(name, "app_expose") == 0)       return ACTION_APP_EXPOSE;
     if (strcasecmp(name, "space_left") == 0)       return ACTION_SPACE_LEFT;
     if (strcasecmp(name, "space_right") == 0)      return ACTION_SPACE_RIGHT;
+    if (strcasecmp(name, "space_next_loop") == 0)  return ACTION_SPACE_NEXT_LOOP;
     if (strcasecmp(name, "browser_back") == 0)     return ACTION_BROWSER_BACK;
     if (strcasecmp(name, "browser_forward") == 0)  return ACTION_BROWSER_FORWARD;
     if (strcasecmp(name, "copy") == 0)             return ACTION_COPY;
@@ -75,6 +78,59 @@ static void post_key_combo(CGKeyCode key, CGEventFlags flags) {
     CFRelease(src);
 }
 
+/* Move to the next macOS Space; if already on the last Space, wrap back to the first. */
+static void space_next_loop(void) {
+    typedef int (*cgs_main_conn_fn)(void);
+    typedef CFArrayRef (*cgs_copy_spaces_fn)(int);
+
+    cgs_main_conn_fn main_conn = (cgs_main_conn_fn)dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+    cgs_copy_spaces_fn copy_spaces = (cgs_copy_spaces_fn)dlsym(RTLD_DEFAULT, "CGSCopyManagedDisplaySpaces");
+
+    if (!main_conn || !copy_spaces) {
+        post_key_combo(VK_RIGHT, kCGEventFlagMaskControl);
+        return;
+    }
+
+    CFArrayRef displays = copy_spaces(main_conn());
+    if (!displays || CFArrayGetCount(displays) == 0) {
+        if (displays) CFRelease(displays);
+        post_key_combo(VK_RIGHT, kCGEventFlagMaskControl);
+        return;
+    }
+
+    CFDictionaryRef disp = (CFDictionaryRef)CFArrayGetValueAtIndex(displays, 0);
+    CFDictionaryRef cur = CFDictionaryGetValue(disp, CFSTR("Current Space"));
+    CFArrayRef spaces = CFDictionaryGetValue(disp, CFSTR("Spaces"));
+
+    int64_t cur_id = 0;
+    CFNumberRef cur_num = cur ? CFDictionaryGetValue(cur, CFSTR("id64")) : NULL;
+    if (cur_num) CFNumberGetValue(cur_num, kCFNumberSInt64Type, &cur_id);
+
+    CFIndex count = spaces ? CFArrayGetCount(spaces) : 0;
+    CFIndex cur_idx = -1;
+    for (CFIndex i = 0; i < count; i++) {
+        CFDictionaryRef sp = (CFDictionaryRef)CFArrayGetValueAtIndex(spaces, i);
+        CFNumberRef sp_num = sp ? CFDictionaryGetValue(sp, CFSTR("id64")) : NULL;
+        int64_t sp_id = 0;
+        if (sp_num) CFNumberGetValue(sp_num, kCFNumberSInt64Type, &sp_id);
+        if (sp_id == cur_id) {
+            cur_idx = i;
+            break;
+        }
+    }
+    CFRelease(displays);
+
+    if (count > 1 && cur_idx == count - 1) {
+        /* Wrap around to Desktop 1 */
+        for (CFIndex i = 0; i < count - 1; i++) {
+            post_key_combo(VK_LEFT, kCGEventFlagMaskControl);
+            usleep(60000);
+        }
+    } else {
+        post_key_combo(VK_RIGHT, kCGEventFlagMaskControl);
+    }
+}
+
 void inject_action(action_kind_t action) {
     switch (action) {
         case ACTION_MISSION_CONTROL:
@@ -88,6 +144,9 @@ void inject_action(action_kind_t action) {
             break;
         case ACTION_SPACE_RIGHT:
             post_key_combo(VK_RIGHT, kCGEventFlagMaskControl);
+            break;
+        case ACTION_SPACE_NEXT_LOOP:
+            space_next_loop();
             break;
         case ACTION_BROWSER_BACK:
             post_key_combo(VK_LBRACKET, kCGEventFlagMaskCommand);
