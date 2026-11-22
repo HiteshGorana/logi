@@ -7,7 +7,13 @@ struct LiveDeviceInfo {
     var battery: Int? = nil
     var charging: Bool = false
     var dpi: Int? = nil
+    var keyboardName: String = "No keyboard detected"
+    var keyboardTransport: String = ""
+    var keyboardBattery: Int? = nil
+    var keyboardCharging: Bool = false
     var daemonRunning: Bool = false
+    var daemonInstalled: Bool = false
+    var daemonBinaryPath: String? = nil
 }
 
 struct LogidConfig {
@@ -341,21 +347,172 @@ final class ConfigStore: ObservableObject {
         return kill(pid, SIGHUP) == 0
     }
 
+    var plistURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/com.logid-c.agent.plist")
+    }
+
+    func findDaemonBinary() -> String? {
+        let exeDir = Bundle.main.executableURL?.deletingLastPathComponent().path ?? ""
+        let candidates = [
+            "/Applications/Logid.app/Contents/MacOS/logid",
+            "/usr/local/bin/logid",
+            FileManager.default.currentDirectoryPath + "/build/logid",
+            FileManager.default.currentDirectoryPath + "/../build/logid",
+            exeDir + "/../../../build/logid",
+        ]
+        return candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+    }
+
+    @discardableResult
+    nonisolated private static func runProcess(_ path: String, args: [String]) -> Int32 {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: path)
+        proc.arguments = args
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus
+        } catch {
+            return -1
+        }
+    }
+
+    func installDaemon() {
+        guard let bin = findDaemonBinary() else {
+            statusMessage = "logid binary not found — run `make` first"
+            return
+        }
+        if !FileManager.default.fileExists(atPath: configURL.path) {
+            saveAndReload()
+        }
+        let dir = plistURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key>
+            <string>com.logid-c.agent</string>
+            <key>ProgramArguments</key>
+            <array>
+                <string>\(bin)</string>
+                <string>--daemon</string>
+            </array>
+            <key>RunAtLoad</key>
+            <true/>
+            <key>KeepAlive</key>
+            <dict>
+                <key>SuccessfulExit</key>
+                <false/>
+            </dict>
+            <key>StandardOutPath</key>
+            <string>/tmp/logid-c.log</string>
+            <key>StandardErrorPath</key>
+            <string>/tmp/logid-c.err</string>
+        </dict>
+        </plist>
+        """
+        do {
+            try plist.write(to: plistURL, atomically: true, encoding: .utf8)
+            _ = Self.runProcess("/bin/launchctl", args: ["unload", plistURL.path])
+            let rc = Self.runProcess("/bin/launchctl", args: ["load", plistURL.path])
+            statusMessage = rc == 0 ? "Daemon installed & started" : "Installed plist (launchctl exit \(rc))"
+        } catch {
+            statusMessage = "Install failed: \(error.localizedDescription)"
+        }
+        scheduleRefresh()
+    }
+
+    func uninstallDaemon() {
+        if FileManager.default.fileExists(atPath: plistURL.path) {
+            _ = Self.runProcess("/bin/launchctl", args: ["unload", plistURL.path])
+            try? FileManager.default.removeItem(at: plistURL)
+        }
+        stopDaemonProcess()
+        statusMessage = "Daemon uninstalled"
+        scheduleRefresh()
+    }
+
+    func startDaemon() {
+        if FileManager.default.fileExists(atPath: plistURL.path) {
+            _ = Self.runProcess("/bin/launchctl", args: ["load", plistURL.path])
+            _ = Self.runProcess("/bin/launchctl", args: ["start", "com.logid-c.agent"])
+            statusMessage = "Daemon started"
+        } else if let bin = findDaemonBinary() {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: bin)
+            proc.arguments = ["--daemon"]
+            let logOut = FileHandle(forWritingAtPath: "/tmp/logid-c.log")
+            let logErr = FileHandle(forWritingAtPath: "/tmp/logid-c.err")
+            if let logOut { proc.standardOutput = logOut }
+            if let logErr { proc.standardError = logErr }
+            try? proc.run()
+            statusMessage = "Daemon started"
+        } else {
+            statusMessage = "logid binary not found"
+        }
+        scheduleRefresh()
+    }
+
+    func stopDaemon() {
+        if FileManager.default.fileExists(atPath: plistURL.path) {
+            _ = Self.runProcess("/bin/launchctl", args: ["stop", "com.logid-c.agent"])
+        }
+        stopDaemonProcess()
+        statusMessage = "Daemon stopped"
+        scheduleRefresh()
+    }
+
+    func restartDaemon() {
+        stopDaemonProcess()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.startDaemon()
+        }
+    }
+
+    func requestPermissions(openPane: String? = nil) {
+        if let bin = findDaemonBinary() {
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = Self.runProcess(bin, args: ["--request-permissions"])
+            }
+        }
+        if let pane = openPane, let url = URL(string: pane) {
+            NSWorkspace.shared.open(url)
+        }
+        statusMessage = "Requested macOS permissions"
+    }
+
+    private func stopDaemonProcess() {
+        if let pidText = try? String(contentsOfFile: "/tmp/logid-c.pid", encoding: .utf8),
+           let pid = Int32(pidText.trimmingCharacters(in: .whitespacesAndNewlines)),
+           pid > 1 {
+            _ = kill(pid, SIGTERM)
+        }
+    }
+
+    private func scheduleRefresh() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            self?.refreshLive()
+        }
+    }
+
     func refreshLive() {
         var info = LiveDeviceInfo()
+        info.daemonInstalled = FileManager.default.fileExists(atPath: plistURL.path)
+        info.daemonBinaryPath = findDaemonBinary()
+
         if let pidText = try? String(contentsOfFile: "/tmp/logid-c.pid", encoding: .utf8),
            let pid = Int32(pidText.trimmingCharacters(in: .whitespacesAndNewlines)),
            pid > 1, kill(pid, 0) == 0 {
             info.daemonRunning = true
         }
 
-        let candidates = [
-            "/usr/local/bin/logid",
-            "/Applications/Logid.app/Contents/MacOS/logid",
-            FileManager.default.currentDirectoryPath + "/../build/logid",
-            FileManager.default.currentDirectoryPath + "/build/logid",
-        ]
-        guard let bin = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+        guard let bin = info.daemonBinaryPath else {
             self.live = info
             return
         }
@@ -373,22 +530,39 @@ final class ConfigStore: ObservableObject {
         if let text = String(data: data, encoding: .utf8) {
             for line in text.components(separatedBy: .newlines) {
                 if line.contains("[idx=") {
+                    let isKeyboard = line.contains("(Keyboard)")
+                    var devName = ""
                     if let r = line.range(of: "] ") {
                         let rest = String(line[r.upperBound...])
                         if let paren = rest.firstIndex(of: "(") {
-                            info.name = String(rest[..<paren]).trimmingCharacters(in: .whitespaces)
+                            devName = String(rest[..<paren]).trimmingCharacters(in: .whitespaces)
                         }
                     }
+                    var bat: Int? = nil
+                    var chg = false
                     if let batRange = line.range(of: "Battery: ") {
                         let after = line[batRange.upperBound...]
                         let digits = after.prefix(while: { $0.isNumber })
-                        info.battery = Int(digits)
-                        info.charging = after.contains("charging")
+                        bat = Int(digits)
+                        chg = after.contains("charging")
                     }
-                    if line.contains("BLE") { info.transport = "BLE" }
-                    else if line.contains("Bolt") { info.transport = "Bolt" }
-                    else if line.contains("Unifying") { info.transport = "Unifying" }
-                    else if line.contains("USB") { info.transport = "USB" }
+                    var transport = ""
+                    if line.contains("Bluetooth") || line.contains("BLE") { transport = "BLE" }
+                    else if line.contains("Bolt") { transport = "Bolt" }
+                    else if line.contains("Unifying") { transport = "Unifying" }
+                    else if line.contains("USB") { transport = "USB" }
+
+                    if isKeyboard {
+                        if !devName.isEmpty { info.keyboardName = devName }
+                        info.keyboardBattery = bat
+                        info.keyboardCharging = chg
+                        info.keyboardTransport = transport
+                    } else {
+                        if !devName.isEmpty { info.name = devName }
+                        info.battery = bat
+                        info.charging = chg
+                        info.transport = transport
+                    }
                 } else if line.contains("DPI:") {
                     let digits = line.components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
                     info.dpi = Int(digits)

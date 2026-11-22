@@ -9,6 +9,7 @@ enum SettingsTab: Int, CaseIterable, Identifiable {
     case tiling = 5
     case trackpad = 6
     case bsp = 7
+    case daemon = 8
 
     var id: Int { rawValue }
 
@@ -21,6 +22,7 @@ enum SettingsTab: Int, CaseIterable, Identifiable {
         case .tiling:   return "Tiling"
         case .trackpad: return "Trackpad"
         case .bsp:      return "BSP"
+        case .daemon:   return "Daemon"
         }
     }
 
@@ -33,6 +35,7 @@ enum SettingsTab: Int, CaseIterable, Identifiable {
         case .tiling:   return "rectangle.split.2x2.fill"
         case .trackpad: return "rectangle.and.hand.point.up.left.filled"
         case .bsp:      return "square.grid.2x2.fill"
+        case .daemon:   return "gearshape.2.fill"
         }
     }
 
@@ -45,6 +48,7 @@ enum SettingsTab: Int, CaseIterable, Identifiable {
         case .tiling:   return .teal
         case .trackpad: return .cyan
         case .bsp:      return .orange
+        case .daemon:   return .green
         }
     }
 }
@@ -66,6 +70,7 @@ struct PreferencesRootView: View {
                 case .tiling:   TilingTabView(store: store)
                 case .trackpad: TrackpadTabView(store: store)
                 case .bsp:      BSPTabView(store: store)
+                case .daemon:   DaemonTabView(store: store)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -74,14 +79,25 @@ struct PreferencesRootView: View {
 
             // Native Translucent macOS Footer Bar
             HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(store.live.daemonRunning ? Color.green : Color.secondary.opacity(0.4))
-                        .frame(width: 7, height: 7)
-                    Text(store.live.daemonRunning ? "Daemon Active" : "Daemon Stopped")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        selectedTab = .daemon
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(store.live.daemonRunning ? Color.green : Color.secondary.opacity(0.4))
+                            .frame(width: 7, height: 7)
+                        Text(store.live.daemonRunning ? "Daemon Active" : "Daemon Stopped")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.05), in: Capsule())
                 }
+                .buttonStyle(.plain)
+                .help("Open Daemon tab (⌘8)")
 
                 if let bat = store.live.battery {
                     Divider().frame(height: 12)
@@ -140,7 +156,7 @@ struct PreferencesRootView: View {
                                     .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
                                     .foregroundStyle(isSelected ? .primary : .secondary)
                             }
-                            .frame(width: 68, height: 42)
+                            .frame(width: 62, height: 42)
                             .background(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(

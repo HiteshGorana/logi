@@ -247,7 +247,19 @@ struct ButtonsTabView: View {
             Section("MX Master Button Mapping") {
                 HStack(alignment: .center, spacing: 18) {
                     // Left Side Thumb Buttons
-                    VStack(alignment: .trailing, spacing: 18) {
+                    // Left Side: Thumb Wheel, Forward & Back
+                    VStack(alignment: .trailing, spacing: 14) {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Label("Thumb Wheel", systemImage: "arrow.left.and.right.circle")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Picker("", selection: $store.config.thumbwheelMode) {
+                                Text("Horizontal Scroll").tag("default")
+                                Text("System Volume").tag("volume")
+                            }
+                            .labelsHidden()
+                            .frame(width: 170)
+                        }
                         VStack(alignment: .trailing, spacing: 4) {
                             Label("Forward Button", systemImage: "arrow.right.circle")
                                 .font(.caption)
@@ -275,16 +287,23 @@ struct ButtonsTabView: View {
                                     .stroke(Color.secondary.opacity(0.32), lineWidth: 1)
                             )
 
-                        // Left-side thumb button indicators
+                        // Left-side thumb wheel + Forward/Back + Gesture indicators
                         VStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(Color.teal.opacity(0.75))
+                                .frame(width: 5, height: 22)
                             Capsule()
                                 .fill(Color.accentColor.opacity(0.65))
-                                .frame(width: 4, height: 18)
+                                .frame(width: 4, height: 15)
                             Capsule()
                                 .fill(Color.accentColor.opacity(0.45))
-                                .frame(width: 4, height: 18)
+                                .frame(width: 4, height: 15)
+                            Circle()
+                                .fill(Color.purple.opacity(0.65))
+                                .frame(width: 7, height: 7)
+                                .padding(.top, 4)
                         }
-                        .offset(x: -46, y: -6)
+                        .offset(x: -46, y: 2)
 
                         // Top wheel + Mode Shift button
                         VStack(spacing: 8) {
@@ -302,10 +321,10 @@ struct ButtonsTabView: View {
                         }
                         .padding(.top, 18)
                     }
-                    .frame(width: 96, height: 152)
+                    .frame(width: 96, height: 168)
 
-                    // Right Side: Top Wheel & Mode Shift
-                    VStack(alignment: .leading, spacing: 18) {
+                    // Right Side: Top Wheel, Mode Shift & Gesture Button
+                    VStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 4) {
                             Label("Middle Click (Wheel)", systemImage: "computermouse")
                                 .font(.caption)
@@ -319,6 +338,14 @@ struct ButtonsTabView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             ActionPicker(title: "", selection: $store.config.btnModeShift)
+                                .labelsHidden()
+                                .frame(width: 170)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Gesture Button (Click)", systemImage: "hand.draw")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            ActionPicker(title: "", selection: $store.config.gestureClick)
                                 .labelsHidden()
                                 .frame(width: 170)
                         }
@@ -336,19 +363,87 @@ struct ButtonsTabView: View {
 struct KeyboardTabView: View {
     @ObservedObject var store: ConfigStore
 
+    private func disableKeyBinding(_ mask: Int) -> Binding<Bool> {
+        Binding(
+            get: { (store.config.disableKeysMask & mask) != 0 },
+            set: { enabled in
+                if enabled { store.config.disableKeysMask |= mask }
+                else { store.config.disableKeysMask &= ~mask }
+            }
+        )
+    }
+
     var body: some View {
         Form {
-            Section("MX Keys Hardware") {
-                Toggle("Use F1–F12 as Standard Function Keys (Fn Lock)", isOn: $store.config.fnLock)
-                Toggle("Keyboard Backlight", isOn: $store.config.backlight)
-                Stepper("Backlight Brightness: \(store.config.backlightLevel) / 7",
-                        value: $store.config.backlightLevel, in: 0...7)
-                    .disabled(!store.config.backlight)
-                    .opacity(store.config.backlight ? 1.0 : 0.5)
-                Picker("Host OS Layout", selection: $store.config.osLayout) {
-                    Text("macOS (0)").tag(0)
-                    Text("Windows / Linux (1)").tag(1)
+            Section {
+                HStack(spacing: 12) {
+                    SettingsIconBadge(symbol: "keyboard.fill", color: .gray)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.live.keyboardName)
+                            .font(.headline)
+                        Text(store.live.keyboardTransport.isEmpty
+                             ? "Connect MX Keys via Bluetooth or Bolt"
+                             : "\(store.live.keyboardTransport) · HID++ 2.0")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if let bat = store.live.keyboardBattery {
+                        Label("\(bat)%", systemImage: store.live.keyboardCharging ? "battery.100.bolt" : "battery.75")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(bat <= 20 ? .red : .secondary)
+                    }
                 }
+                .padding(.vertical, 2)
+            }
+
+            Section("Backlight") {
+                Toggle("Enable Keyboard Backlight", isOn: $store.config.backlight)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Brightness")
+                        Spacer()
+                        Text("\(store.config.backlightLevel) / 7")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    HStack(spacing: 8) {
+                        Image(systemName: "sun.min")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Slider(
+                            value: Binding(
+                                get: { Double(store.config.backlightLevel) },
+                                set: { store.config.backlightLevel = Int($0.rounded()) }
+                            ),
+                            in: 0...7
+                        )
+                        Image(systemName: "sun.max.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!store.config.backlight)
+                .opacity(store.config.backlight ? 1.0 : 0.45)
+            }
+
+            Section("Function Keys & Layout") {
+                Toggle("Use F1–F12 as Standard Function Keys (Fn Lock)", isOn: $store.config.fnLock)
+                Picker("Host OS Layout", selection: $store.config.osLayout) {
+                    Text("macOS").tag(0)
+                    Text("Windows / Linux").tag(1)
+                }
+                .pickerStyle(.segmented)
+            }
+
+            Section("Disable Keys") {
+                HStack(spacing: 16) {
+                    Toggle("Caps Lock", isOn: disableKeyBinding(0x01))
+                    Toggle("Windows / Cmd", isOn: disableKeyBinding(0x02))
+                    Toggle("Scroll Lock", isOn: disableKeyBinding(0x04))
+                    Toggle("Insert", isOn: disableKeyBinding(0x08))
+                }
+                .toggleStyle(.checkbox)
             }
         }
         .formStyle(.grouped)
@@ -598,5 +693,125 @@ struct BSPTabView: View {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .stroke(Color.accentColor.opacity(0.45), lineWidth: 0.75)
             )
+    }
+}
+
+// MARK: - 8. Daemon Tab
+struct DaemonTabView: View {
+    @ObservedObject var store: ConfigStore
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    SettingsIconBadge(
+                        symbol: "gearshape.2.fill",
+                        color: store.live.daemonRunning ? .green : .secondary
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.live.daemonRunning ? "Background Daemon Active" : "Background Daemon Stopped")
+                            .font(.headline)
+                        Text(store.live.daemonBinaryPath ?? "Binary not found — build with `make` first")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(store.live.daemonBinaryPath == nil ? .red : .secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                    if store.live.daemonRunning {
+                        Button("Stop") { store.stopDaemon() }
+                        Button("Restart") { store.restartDaemon() }
+                    } else {
+                        Button("Start") { store.startDaemon() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            Section("Launch at Login") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("macOS LaunchAgent")
+                        Text(store.live.daemonInstalled
+                             ? "Installed at ~/Library/LaunchAgents/com.logid-c.agent.plist"
+                             : "Not installed — daemon will not start automatically at login")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if store.live.daemonInstalled {
+                        Button("Uninstall Daemon", role: .destructive) {
+                            store.uninstallDaemon()
+                        }
+                        .foregroundStyle(.red)
+                    } else {
+                        Button("Install LaunchAgent") {
+                            store.installDaemon()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+
+                Toggle("Show Menu Bar Icon", isOn: $store.config.menubarEnabled)
+            }
+
+            Section("macOS Permissions") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Accessibility")
+                        Text("Required for window tiling, drag-to-edge snap areas, and global hotkeys")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Grant Access…") {
+                        store.requestPermissions(
+                            openPane: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                        )
+                    }
+                }
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Input Monitoring")
+                        Text("Required for Logitech HID++ mouse & keyboard control")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Grant Access…") {
+                        store.requestPermissions(
+                            openPane: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
+                        )
+                    }
+                }
+            }
+
+            Section("Diagnostics") {
+                HStack {
+                    Text("Daemon Log (/tmp/logid-c.log)")
+                    Spacer()
+                    Button("Open Log") {
+                        let url = URL(fileURLWithPath: "/tmp/logid-c.log")
+                        if FileManager.default.fileExists(atPath: url.path) {
+                            NSWorkspace.shared.open(url)
+                        } else {
+                            store.statusMessage = "No log file yet"
+                        }
+                    }
+                    Button("Open Errors") {
+                        let url = URL(fileURLWithPath: "/tmp/logid-c.err")
+                        if FileManager.default.fileExists(atPath: url.path) {
+                            NSWorkspace.shared.open(url)
+                        } else {
+                            store.statusMessage = "No error log yet"
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { store.refreshLive() }
     }
 }

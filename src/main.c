@@ -625,6 +625,7 @@ int main(int argc, char **argv) {
     bool do_apply = false;
     bool do_daemon = false;
     bool do_ui = false;
+    bool do_request_perms = false;
     const char *tile_cmd = NULL;
     const char *bsp_cmd = NULL;
     const char *cfg_path = NULL;
@@ -638,6 +639,8 @@ int main(int argc, char **argv) {
             do_daemon = true;
         } else if (strcmp(argv[i], "--ui") == 0 || strcmp(argv[i], "--tui") == 0) {
             do_ui = true;
+        } else if (strcmp(argv[i], "--request-permissions") == 0) {
+            do_request_perms = true;
         } else if (strcmp(argv[i], "--tile") == 0 && i + 1 < argc) {
             tile_cmd = argv[++i];
         } else if (strcmp(argv[i], "--bsp") == 0 && i + 1 < argc) {
@@ -645,9 +648,25 @@ int main(int argc, char **argv) {
         } else if ((strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--config") == 0) && i + 1 < argc) {
             cfg_path = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: %s [--list] [--features] [--ui] [--apply] [--daemon] [--tile <action>] [--bsp <action>] [-c config.ini]\n", argv[0]);
+            printf("Usage: %s [--list] [--features] [--ui] [--apply] [--daemon] [--request-permissions] [--tile <action>] [--bsp <action>] [-c config.ini]\n", argv[0]);
             return 0;
         }
+    }
+
+    if (do_request_perms) {
+        const void *keys[] = { kAXTrustedCheckOptionPrompt };
+        const void *vals[] = { kCFBooleanTrue };
+        CFDictionaryRef opts = CFDictionaryCreate(
+            kCFAllocatorDefault, keys, vals, 1,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        bool ax_ok = AXIsProcessTrustedWithOptions(opts);
+        if (opts) CFRelease(opts);
+        bool hid_ok = CGPreflightListenEventAccess();
+        if (!hid_ok) hid_ok = CGRequestListenEventAccess();
+        printf("accessibility=%s input_monitoring=%s\n",
+               ax_ok ? "granted" : "prompted",
+               hid_ok ? "granted" : "prompted");
+        return 0;
     }
 
     if (bsp_cmd) {
