@@ -8,10 +8,20 @@ BUNDLE_ID = com.logid-c.agent
 SRCS = src/main.c src/hid_transport.c src/hidpp.c src/mx_master.c src/mx_keys.c src/config.c src/inject.c src/reprog.c src/tui.c src/tile.c src/trackpad.c src/log.c src/overlay.c
 OBJS = $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS))
 TARGET = $(BUILD_DIR)/logid
+APP_BUNDLE = $(BUILD_DIR)/Logid.app
 
-.PHONY: all clean install uninstall
+.PHONY: all app clean install uninstall install-app uninstall-app
 
 all: $(TARGET)
+
+app: $(TARGET)
+	rm -rf $(APP_BUNDLE)
+	mkdir -p $(APP_BUNDLE)/Contents/MacOS
+	cp $(TARGET) $(APP_BUNDLE)/Contents/MacOS/logid
+	cp Info.plist $(APP_BUNDLE)/Contents/Info.plist
+	@if security find-identity -p codesigning | grep -q "$(SIGN_ID)"; then \
+		codesign --force --deep --sign "$(SIGN_ID)" --identifier "$(BUNDLE_ID)" $(APP_BUNDLE); \
+	fi
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -37,6 +47,20 @@ install: $(TARGET)
 uninstall:
 	launchctl unload $(HOME)/Library/LaunchAgents/com.logid-c.agent.plist 2>/dev/null || true
 	rm -f $(HOME)/Library/LaunchAgents/com.logid-c.agent.plist /usr/local/bin/logid
+
+install-app: app
+	rm -rf /Applications/Logid.app
+	cp -R $(APP_BUNDLE) /Applications/Logid.app
+	ln -sf /Applications/Logid.app/Contents/MacOS/logid /usr/local/bin/logid
+	mkdir -p $(HOME)/.config/logid-c $(HOME)/Library/LaunchAgents
+	@if [ ! -f $(HOME)/.config/logid-c/config.ini ]; then cp config.ini.example $(HOME)/.config/logid-c/config.ini; fi
+	sed 's|/usr/local/bin/logid|/Applications/Logid.app/Contents/MacOS/logid|' com.logid-c.agent.plist > $(HOME)/Library/LaunchAgents/com.logid-c.agent.plist
+	launchctl unload $(HOME)/Library/LaunchAgents/com.logid-c.agent.plist 2>/dev/null || true
+	launchctl load $(HOME)/Library/LaunchAgents/com.logid-c.agent.plist
+
+uninstall-app:
+	launchctl unload $(HOME)/Library/LaunchAgents/com.logid-c.agent.plist 2>/dev/null || true
+	rm -rf /Applications/Logid.app $(HOME)/Library/LaunchAgents/com.logid-c.agent.plist /usr/local/bin/logid
 
 clean:
 	rm -rf $(BUILD_DIR)
