@@ -44,52 +44,7 @@ struct PreferencesRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Centered macOS Preferences Top Toolbar Tab Bar (Sonoma / Sequoia style)
-            HStack(spacing: 4) {
-                ForEach(SettingsTab.allCases) { tab in
-                    let isSelected = selectedTab == tab
-                    let isHovered = hoveredTab == tab
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.12)) {
-                            selectedTab = tab
-                        }
-                    } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: tab.symbol)
-                                .font(.system(size: 18, weight: .regular))
-                                .symbolRenderingMode(.hierarchical)
-                                .frame(height: 22)
-                            Text(tab.title)
-                                .font(.system(size: 11, weight: isSelected ? .medium : .regular))
-                        }
-                        .frame(width: 74, height: 48)
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.82))
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(
-                                    isSelected
-                                        ? Color.primary.opacity(0.09)
-                                        : (isHovered ? Color.primary.opacity(0.04) : Color.clear)
-                                )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hovering in
-                        hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
-                    }
-                    .keyboardShortcut(KeyEquivalent(Character("\(tab.rawValue)")), modifiers: .command)
-                    .help("\(tab.title) (⌘\(tab.rawValue))")
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
-            .frame(maxWidth: .infinity)
-            .background(Color(nsColor: .windowBackgroundColor))
-
-            Divider()
-
-            // Active Tab Content (Inset Grouped Form)
+            // Active Tab Content (Native Inset Grouped Form)
             Group {
                 switch selectedTab {
                 case .mouse:    MouseTabView(store: store)
@@ -105,7 +60,7 @@ struct PreferencesRootView: View {
 
             Divider()
 
-            // Compact Native Footer Bar
+            // Native Translucent macOS Footer Bar
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Circle()
@@ -129,7 +84,6 @@ struct PreferencesRootView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .transition(.opacity)
                 }
 
                 Spacer()
@@ -140,20 +94,59 @@ struct PreferencesRootView: View {
                     withAnimation { store.statusMessage = "Reloaded" }
                 }
                 .keyboardShortcut("r", modifiers: .command)
-                .controlSize(.regular)
 
                 Button("Save & Apply") {
                     withAnimation { store.saveAndReload() }
                 }
                 .keyboardShortcut("s", modifiers: .command)
                 .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(.bar)
         }
-        .frame(width: 680, height: 560)
+        .frame(width: 660, height: 520)
+        .navigationTitle("")
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 2) {
+                    ForEach(SettingsTab.allCases) { tab in
+                        let isSelected = selectedTab == tab
+                        let isHovered = hoveredTab == tab
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.12)) {
+                                selectedTab = tab
+                            }
+                        } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: tab.symbol)
+                                    .font(.system(size: 16, weight: .regular))
+                                    .symbolRenderingMode(.hierarchical)
+                                    .frame(height: 20)
+                                Text(tab.title)
+                                    .font(.system(size: 10, weight: isSelected ? .medium : .regular))
+                            }
+                            .frame(width: 66, height: 40)
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.8))
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(
+                                        isSelected
+                                            ? Color.primary.opacity(0.09)
+                                            : (isHovered ? Color.primary.opacity(0.04) : Color.clear)
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { hovering in
+                            hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
+                        }
+                        .keyboardShortcut(KeyEquivalent(Character("\(tab.rawValue)")), modifiers: .command)
+                        .help("\(tab.title) (⌘\(tab.rawValue))")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -168,6 +161,8 @@ struct LogidSettingsApp: App {
         Window("Logid-C Settings", id: "settings") {
             PreferencesRootView()
         }
+        .windowStyle(.automatic)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .windowResizability(.contentSize)
     }
 }

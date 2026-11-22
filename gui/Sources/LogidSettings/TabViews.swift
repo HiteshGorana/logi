@@ -68,28 +68,25 @@ struct MouseTabView: View {
             }
 
             Section("Tracking & SmartShift") {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Pointer Speed (DPI)")
-                        Spacer()
+                LabeledContent("Pointer Speed (DPI)") {
+                    HStack(spacing: 8) {
                         Slider(value: $store.config.dpi, in: 200...8000, step: 100)
-                            .frame(width: 220)
+                            .frame(width: 180)
                         Text("\(Int(store.config.dpi))")
                             .font(.body.monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .frame(width: 44, alignment: .trailing)
+                            .frame(width: 42, alignment: .trailing)
                     }
+                }
+
+                LabeledContent("DPI Presets") {
                     HStack(spacing: 6) {
-                        Text("Presets")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
                         ForEach(dpiPresets, id: \.self) { preset in
                             Button("\(Int(preset))") {
                                 store.config.dpi = preset
                             }
                             .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .controlSize(.small)
                             .tint(Int(store.config.dpi) == Int(preset) ? .accentColor : nil)
                         }
                     }
@@ -100,17 +97,16 @@ struct MouseTabView: View {
                     Text("Free-Spin").tag("freespin")
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 360)
 
-                HStack {
-                    Text("Auto-Disengage Threshold")
-                    Spacer()
-                    Slider(value: $store.config.smartshiftThreshold, in: 1...255, step: 5)
-                        .frame(width: 220)
-                    Text(Int(store.config.smartshiftThreshold) == 255 ? "Off" : "\(Int(store.config.smartshiftThreshold))")
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, alignment: .trailing)
+                LabeledContent("Auto-Disengage Threshold") {
+                    HStack(spacing: 8) {
+                        Slider(value: $store.config.smartshiftThreshold, in: 1...255, step: 5)
+                            .frame(width: 180)
+                        Text(Int(store.config.smartshiftThreshold) == 255 ? "Off" : "\(Int(store.config.smartshiftThreshold))")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 42, alignment: .trailing)
+                    }
                 }
                 .disabled(store.config.smartshiftMode == "freespin")
                 .opacity(store.config.smartshiftMode == "freespin" ? 0.5 : 1.0)
