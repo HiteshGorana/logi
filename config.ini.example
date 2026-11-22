@@ -64,3 +64,30 @@ tap_3 = mission_control
 # swipe_3_down = app_expose
 # swipe_4_left = space_right
 # swipe_4_right = space_left
+
+[bsp]
+enabled = false                 # true = automatic BSP/Stack tiling (yabai + skhd style)
+layout = bsp                    # bsp | stack | float
+top_padding = 8
+bottom_padding = 8
+left_padding = 8
+right_padding = 8
+window_gap = 8
+split_ratio = 0.50
+float_apps = System Settings,System Preferences,Calculator,Archive Utility,Activity Monitor
+focus_west = opt+h
+focus_south = opt+j
+focus_north = opt+k
+focus_east = opt+l
+swap_west = opt+shift+h
+swap_south = opt+shift+j
+swap_north = opt+shift+k
+swap_east = opt+shift+l
+rotate = opt+r
+balance = opt+shift+0
+resize_grow = opt+shift+=
+resize_shrink = opt+shift+-
+toggle_float = opt+t
+toggle_layout = opt+m
+stack_next = opt+n
+stack_prev = opt+p

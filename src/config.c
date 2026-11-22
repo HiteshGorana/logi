@@ -17,6 +17,7 @@ void config_init(logid_config_t *cfg) {
     tile_init_default_shortcuts(cfg->tile_shortcuts);
     cfg->trackpad_enabled = true;
     cfg->trackpad_gestures[TP_CLICK_3] = ACTION_MIDDLE_CLICK;
+    bsp_config_init(&cfg->bsp);
 }
 
 static char *trim(char *s) {
@@ -154,6 +155,23 @@ bool config_load(logid_config_t *cfg, const char *path) {
                     cfg->trackpad_gestures[g] = action_parse(val);
                 }
             }
+        } else if (strcasecmp(section, "bsp") == 0) {
+            if (strcasecmp(key, "enabled") == 0)             cfg->bsp.enabled = parse_bool(val);
+            else if (strcasecmp(key, "layout") == 0)         cfg->bsp.layout = bsp_parse_layout(val);
+            else if (strcasecmp(key, "top_padding") == 0)    cfg->bsp.top_padding = atoi(val);
+            else if (strcasecmp(key, "bottom_padding") == 0) cfg->bsp.bottom_padding = atoi(val);
+            else if (strcasecmp(key, "left_padding") == 0)   cfg->bsp.left_padding = atoi(val);
+            else if (strcasecmp(key, "right_padding") == 0)  cfg->bsp.right_padding = atoi(val);
+            else if (strcasecmp(key, "window_gap") == 0)     cfg->bsp.window_gap = atoi(val);
+            else if (strcasecmp(key, "split_ratio") == 0)    cfg->bsp.split_ratio = atof(val);
+            else if (strcasecmp(key, "float_apps") == 0) {
+                snprintf(cfg->bsp.float_apps, sizeof(cfg->bsp.float_apps), "%s", val);
+            } else {
+                bsp_action_t act = bsp_parse_action(key);
+                if (act != BSP_ACT_NONE) {
+                    tile_parse_shortcut(val, &cfg->bsp.shortcuts[act]);
+                }
+            }
         }
     }
 
@@ -234,6 +252,24 @@ bool config_save(const logid_config_t *cfg, const char *path) {
         if (cfg->trackpad_gestures[i] != ACTION_NONE) {
             const trackpad_meta_t *m = trackpad_get_meta((trackpad_gesture_t)i);
             if (m && m->name) fprintf(f, "%s = %s\n", m->name, action_name(cfg->trackpad_gestures[i]));
+        }
+    }
+
+    fprintf(f, "\n[bsp]\n");
+    fprintf(f, "enabled = %s\n", cfg->bsp.enabled ? "true" : "false");
+    fprintf(f, "layout = %s\n", bsp_layout_name(cfg->bsp.layout));
+    fprintf(f, "top_padding = %d\n", cfg->bsp.top_padding);
+    fprintf(f, "bottom_padding = %d\n", cfg->bsp.bottom_padding);
+    fprintf(f, "left_padding = %d\n", cfg->bsp.left_padding);
+    fprintf(f, "right_padding = %d\n", cfg->bsp.right_padding);
+    fprintf(f, "window_gap = %d\n", cfg->bsp.window_gap);
+    fprintf(f, "split_ratio = %.2f\n", cfg->bsp.split_ratio);
+    fprintf(f, "float_apps = %s\n", cfg->bsp.float_apps);
+    for (int i = 1; i < BSP_ACT_COUNT; i++) {
+        if (cfg->bsp.shortcuts[i].enabled) {
+            char sc[64];
+            tile_format_shortcut(&cfg->bsp.shortcuts[i], sc, sizeof(sc));
+            fprintf(f, "%s = %s\n", bsp_action_name((bsp_action_t)i), sc);
         }
     }
 

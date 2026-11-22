@@ -1,6 +1,7 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+#include "bsp.h"
 #include "inject.h"
 #include "tile.h"
 #include "trackpad.h"
@@ -63,6 +64,9 @@ typedef struct {
     /* [trackpad] */
     bool trackpad_enabled;
     action_kind_t trackpad_gestures[TP_COUNT];
+
+    /* [bsp] */
+    bsp_config_t bsp;
 } logid_config_t;
 
 /* Initialize config with defaults (nothing forced until parsed). */

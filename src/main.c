@@ -1,3 +1,4 @@
+#include "bsp.h"
 #include "config.h"
 #include "hid_transport.h"
 #include "hidpp.h"
@@ -107,15 +108,25 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
         }
         return event;
     }
-    if (type == kCGEventKeyDown && g_tiling_enabled) {
+    if (type == kCGEventKeyDown) {
         CGKeyCode kc = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
         CGEventFlags fl = CGEventGetFlags(event);
-        tile_action_t act = tile_match_keydown(kc, fl, g_tile_shortcuts);
-        if (act != TILE_NONE) {
-            const tile_meta_t *m = tile_get_meta(act);
-            log_info("tile", "%s", m ? m->name : "?");
-            tile_execute(act, g_tiling_gap);
-            return NULL; /* swallow matched tiling hotkey */
+        if (bsp_is_active()) {
+            bsp_action_t bact = bsp_match_keydown(kc, fl);
+            if (bact != BSP_ACT_NONE) {
+                log_info("bsp", "%s", bsp_action_name(bact));
+                bsp_execute(bact);
+                return NULL;
+            }
+        }
+        if (g_tiling_enabled) {
+            tile_action_t act = tile_match_keydown(kc, fl, g_tile_shortcuts);
+            if (act != TILE_NONE) {
+                const tile_meta_t *m = tile_get_meta(act);
+                log_info("tile", "%s", m ? m->name : "?");
+                tile_execute(act, g_tiling_gap);
+                return NULL; /* swallow matched tiling hotkey */
+            }
         }
         return event;
     }
@@ -299,6 +310,7 @@ static void daemon_reload(const char *cfg_path) {
         trackpad_stop();
         g_trackpad_count = 0;
     }
+    bsp_start(&cfg.bsp, g_main_rl);
 
     g_ep_count = hid_transport_open_all(g_eps, MAX_ENDPOINTS);
     for (size_t i = 0; i < g_ep_count; i++) {
@@ -500,11 +512,13 @@ static int run_daemon(const char *cfg_path) {
         log_warn("daemon", "CGEventTapCreate failed (grant Accessibility permission)");
     }
 
-    log_info("daemon", "Ready | hid=%zu trackpad=%d tiling=%s (Ctrl+C to stop)",
-             g_ep_count, g_trackpad_count, (g_tiling_enabled && g_scroll_tap) ? "on" : "off");
+    log_info("daemon", "Ready | hid=%zu trackpad=%d tiling=%s bsp=%s (Ctrl+C to stop)",
+             g_ep_count, g_trackpad_count, (g_tiling_enabled && g_scroll_tap) ? "on" : "off",
+             bsp_is_active() ? "on" : "off");
 
     CFRunLoopRun();
 
+    bsp_stop();
     trackpad_stop();
 
     if (g_reload_timer) {
@@ -548,6 +562,7 @@ int main(int argc, char **argv) {
     bool do_daemon = false;
     bool do_ui = false;
     const char *tile_cmd = NULL;
+    const char *bsp_cmd = NULL;
     const char *cfg_path = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -561,12 +576,26 @@ int main(int argc, char **argv) {
             do_ui = true;
         } else if (strcmp(argv[i], "--tile") == 0 && i + 1 < argc) {
             tile_cmd = argv[++i];
+        } else if (strcmp(argv[i], "--bsp") == 0 && i + 1 < argc) {
+            bsp_cmd = argv[++i];
         } else if ((strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--config") == 0) && i + 1 < argc) {
             cfg_path = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: %s [--list] [--features] [--ui] [--apply] [--daemon] [--tile <action>] [-c config.ini]\n", argv[0]);
+            printf("Usage: %s [--list] [--features] [--ui] [--apply] [--daemon] [--tile <action>] [--bsp <action>] [-c config.ini]\n", argv[0]);
             return 0;
         }
+    }
+
+    if (bsp_cmd) {
+        bsp_action_t act = bsp_parse_action(bsp_cmd);
+        if (act == BSP_ACT_NONE) {
+            fprintf(stderr, "error: unknown bsp action '%s'\n", bsp_cmd);
+            return 1;
+        }
+        logid_config_t cfg;
+        config_init(&cfg);
+        config_load(&cfg, cfg_path);
+        return bsp_oneshot(&cfg.bsp, act) ? 0 : 1;
     }
 
     if (tile_cmd) {
