@@ -10,6 +10,7 @@
 #include <IOKit/IOMessage.h>
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -18,16 +19,32 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MAX_ENDPOINTS 16
-#define MAX_DEVICES   16
-#define MAX_FEATURES  64
+#define MAX_ENDPOINTS   16
+#define MAX_DEVICES     16
+#define MAX_FEATURES    64
+#define EVENT_QUEUE_CAP 64
+
+typedef struct {
+    hid_endpoint_t *ep;
+    uint8_t data[HIDPP_LONG_LEN];
+    size_t len;
+} queued_event_t;
 
 static volatile sig_atomic_t g_stop = 0;
 static CFRunLoopRef g_main_rl = NULL;
+static CFRunLoopSourceRef g_event_src = NULL;
+static CFRunLoopTimerRef g_reload_timer = NULL;
+static CFMachPortRef g_scroll_tap = NULL;
 static io_connect_t g_pwr_root = IO_OBJECT_NULL;
 static const char *g_config_path = NULL;
 
-/* Active daemon state */
+/* Thread-safe HID++ event queue (enqueued on HID thread, drained on main thread) */
+static pthread_mutex_t g_evq_lock = PTHREAD_MUTEX_INITIALIZER;
+static queued_event_t g_evq[EVENT_QUEUE_CAP];
+static size_t g_evq_head = 0;
+static size_t g_evq_tail = 0;
+
+/* Active daemon state (accessed only on the main thread) */
 static hid_endpoint_t *g_eps[MAX_ENDPOINTS];
 static size_t g_ep_count = 0;
 static reprog_state_t g_reprog[MAX_DEVICES];
@@ -42,6 +59,10 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
     (void)proxy;
     (void)refcon;
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        if (g_scroll_tap) {
+            fprintf(stderr, "[daemon] Scroll event tap disabled by macOS; re-enabling.\n");
+            CGEventTapEnable(g_scroll_tap, true);
+        }
         return event;
     }
     if (type == kCGEventScrollWheel) {
@@ -77,11 +98,46 @@ static void handle_signal(int sig) {
     if (g_main_rl) CFRunLoopStop(g_main_rl);
 }
 
+/* Runs on the endpoint's HID callback thread: only enqueues and wakes main run loop. */
 static void on_hidpp_event(void *ctx, const uint8_t *report, size_t len) {
-    hid_endpoint_t *ep = (hid_endpoint_t *)ctx;
-    for (size_t i = 0; i < g_reprog_count; i++) {
-        if (g_reprog[i].ep == ep) {
-            reprog_on_report(&g_reprog[i], report, len);
+    if (!report || len == 0) return;
+    if (len > HIDPP_LONG_LEN) len = HIDPP_LONG_LEN;
+
+    pthread_mutex_lock(&g_evq_lock);
+    size_t next = (g_evq_head + 1) % EVENT_QUEUE_CAP;
+    if (next == g_evq_tail) {
+        g_evq_tail = (g_evq_tail + 1) % EVENT_QUEUE_CAP;
+    }
+    g_evq[g_evq_head].ep = (hid_endpoint_t *)ctx;
+    memcpy(g_evq[g_evq_head].data, report, len);
+    g_evq[g_evq_head].len = len;
+    g_evq_head = next;
+    pthread_mutex_unlock(&g_evq_lock);
+
+    if (g_event_src && g_main_rl) {
+        CFRunLoopSourceSignal(g_event_src);
+        CFRunLoopWakeUp(g_main_rl);
+    }
+}
+
+/* Runs on the main thread: drains queued HID++ notifications safely. */
+static void drain_event_queue(void *info) {
+    (void)info;
+    for (;;) {
+        queued_event_t ev;
+        pthread_mutex_lock(&g_evq_lock);
+        if (g_evq_tail == g_evq_head) {
+            pthread_mutex_unlock(&g_evq_lock);
+            break;
+        }
+        ev = g_evq[g_evq_tail];
+        g_evq_tail = (g_evq_tail + 1) % EVENT_QUEUE_CAP;
+        pthread_mutex_unlock(&g_evq_lock);
+
+        for (size_t i = 0; i < g_reprog_count; i++) {
+            if (g_reprog[i].ep == ev.ep) {
+                reprog_on_report(&g_reprog[i], ev.data, ev.len);
+            }
         }
     }
 }
@@ -144,19 +200,31 @@ static void apply_to_device(hid_endpoint_t *ep, uint8_t dev_idx,
     }
 }
 
-static void daemon_close_endpoints(void) {
+static void daemon_close_endpoints(bool restore_devices) {
     for (size_t i = 0; i < g_ep_count; i++) {
         hid_transport_set_event_callback(g_eps[i], NULL, NULL);
+    }
+    if (restore_devices) {
+        for (size_t i = 0; i < g_reprog_count; i++) {
+            reprog_teardown(&g_reprog[i]);
+        }
+    }
+    for (size_t i = 0; i < g_ep_count; i++) {
         hid_transport_close(g_eps[i]);
         g_eps[i] = NULL;
     }
     g_ep_count = 0;
     g_reprog_count = 0;
+
+    /* Discard any queued events referencing now-closed endpoints */
+    pthread_mutex_lock(&g_evq_lock);
+    g_evq_tail = g_evq_head;
+    pthread_mutex_unlock(&g_evq_lock);
 }
 
 static void daemon_reload(const char *cfg_path) {
     g_last_reload = time(NULL);
-    daemon_close_endpoints();
+    daemon_close_endpoints(false);
 
     logid_config_t cfg;
     config_init(&cfg);
@@ -253,6 +321,31 @@ static void probe_device(hid_endpoint_t *ep, uint8_t dev_idx, bool show_features
     }
 }
 
+static void reload_timer_cb(CFRunLoopTimerRef timer, void *info) {
+    (void)timer;
+    (void)info;
+    if (g_reload_timer) {
+        CFRelease(g_reload_timer);
+        g_reload_timer = NULL;
+    }
+    daemon_reload(g_config_path);
+}
+
+static void schedule_reload(double delay_sec) {
+    if (!g_main_rl) return;
+    if (g_reload_timer) {
+        CFRunLoopTimerInvalidate(g_reload_timer);
+        CFRelease(g_reload_timer);
+        g_reload_timer = NULL;
+    }
+    CFAbsoluteTime fire_at = CFAbsoluteTimeGetCurrent() + delay_sec;
+    g_reload_timer = CFRunLoopTimerCreate(kCFAllocatorDefault, fire_at, 0.0, 0, 0,
+                                          reload_timer_cb, NULL);
+    if (g_reload_timer) {
+        CFRunLoopAddTimer(g_main_rl, g_reload_timer, kCFRunLoopCommonModes);
+    }
+}
+
 static void power_cb(void *refcon, io_service_t service, uint32_t msg_type, void *msg_arg) {
     (void)refcon;
     (void)service;
@@ -262,10 +355,9 @@ static void power_cb(void *refcon, io_service_t service, uint32_t msg_type, void
             IOAllowPowerChange(g_pwr_root, (long)msg_arg);
             break;
         case kIOMessageSystemHasPoweredOn:
-            printf("[daemon] System woke from sleep; reloading devices...\n");
+            printf("[daemon] System woke from sleep; scheduling reload in 1.5s...\n");
             fflush(stdout);
-            usleep(1500000);
-            daemon_reload(g_config_path);
+            schedule_reload(1.5);
             break;
         default:
             break;
@@ -280,10 +372,9 @@ static void hotplug_cb(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef dev
     /* IOHIDManager fires matching callbacks immediately on startup for already-attached devices;
      * debounce reloads within 3 seconds of the last reload. */
     if (time(NULL) - g_last_reload < 3) return;
-    printf("[daemon] Logitech device connected; reloading...\n");
+    printf("[daemon] Logitech device connected; scheduling reload in 0.5s...\n");
     fflush(stdout);
-    usleep(500000);
-    daemon_reload(g_config_path);
+    schedule_reload(0.5);
 }
 
 static int run_daemon(const char *cfg_path) {
@@ -291,10 +382,18 @@ static int run_daemon(const char *cfg_path) {
     signal(SIGINT, handle_signal);
     signal(SIGTERM, handle_signal);
 
+    g_main_rl = CFRunLoopGetCurrent();
+
+    CFRunLoopSourceContext ev_src_ctx;
+    memset(&ev_src_ctx, 0, sizeof(ev_src_ctx));
+    ev_src_ctx.perform = drain_event_queue;
+    g_event_src = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ev_src_ctx);
+    if (g_event_src) {
+        CFRunLoopAddSource(g_main_rl, g_event_src, kCFRunLoopCommonModes);
+    }
+
     printf("[daemon] Starting logid-c background daemon...\n");
     daemon_reload(cfg_path);
-
-    g_main_rl = CFRunLoopGetCurrent();
 
     IONotificationPortRef pwr_port = NULL;
     io_object_t pwr_notifier = IO_OBJECT_NULL;
@@ -321,27 +420,41 @@ static int run_daemon(const char *cfg_path) {
     }
 
     /* Event tap for MX Master 2S horizontal thumbwheel -> Volume Up/Down */
-    CFMachPortRef scroll_tap = CGEventTapCreate(
+    g_scroll_tap = CGEventTapCreate(
         kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
         CGEventMaskBit(kCGEventScrollWheel), scroll_tap_cb, NULL);
     CFRunLoopSourceRef tap_src = NULL;
-    if (scroll_tap) {
-        tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, scroll_tap, 0);
+    if (g_scroll_tap) {
+        tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_scroll_tap, 0);
         CFRunLoopAddSource(g_main_rl, tap_src, kCFRunLoopCommonModes);
-        CGEventTapEnable(scroll_tap, true);
+        CGEventTapEnable(g_scroll_tap, true);
     } else {
         fprintf(stderr, "warn: CGEventTapCreate failed (grant Accessibility permission for thumbwheel volume).\n");
     }
 
     CFRunLoopRun();
 
+    if (g_reload_timer) {
+        CFRunLoopTimerInvalidate(g_reload_timer);
+        CFRelease(g_reload_timer);
+        g_reload_timer = NULL;
+    }
     if (tap_src) {
         CFRunLoopRemoveSource(g_main_rl, tap_src, kCFRunLoopCommonModes);
         CFRelease(tap_src);
     }
-    if (scroll_tap) CFRelease(scroll_tap);
+    if (g_scroll_tap) {
+        CFRelease(g_scroll_tap);
+        g_scroll_tap = NULL;
+    }
 
-    daemon_close_endpoints();
+    daemon_close_endpoints(true);
+
+    if (g_event_src) {
+        CFRunLoopRemoveSource(g_main_rl, g_event_src, kCFRunLoopCommonModes);
+        CFRelease(g_event_src);
+        g_event_src = NULL;
+    }
     if (mgr) {
         IOHIDManagerUnscheduleFromRunLoop(mgr, g_main_rl, kCFRunLoopDefaultMode);
         IOHIDManagerClose(mgr, kIOHIDOptionsTypeNone);

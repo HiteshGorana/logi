@@ -23,6 +23,9 @@ typedef struct {
     int32_t dy;
     int32_t thumb_accum;
     uint16_t prev_cids[4];
+    uint16_t diverted_cids[8];
+    size_t diverted_count;
+    bool thumb_diverted;
     logid_config_t cfg;
 } reprog_state_t;
 
@@ -33,6 +36,9 @@ bool reprog_set_divert(hid_endpoint_t *ep, uint8_t dev_idx,
 /* Initialize state and divert all configured buttons/gestures on a device. */
 bool reprog_setup(reprog_state_t *st, hid_endpoint_t *ep,
                   uint8_t dev_idx, const logid_config_t *cfg);
+
+/* Restore all diverted buttons and thumbwheel back to native hardware reporting. */
+void reprog_teardown(reprog_state_t *st);
 
 /* Handle an incoming unsolicited HID++ 2.0 event report. */
 void reprog_on_report(reprog_state_t *st, const uint8_t *report, size_t len);

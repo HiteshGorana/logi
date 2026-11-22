@@ -45,6 +45,12 @@ static void run_action(reprog_state_t *st, action_kind_t act) {
     inject_action(act);
 }
 
+static void record_divert(reprog_state_t *st, uint16_t cid) {
+    if (st->diverted_count < (sizeof(st->diverted_cids) / sizeof(st->diverted_cids[0]))) {
+        st->diverted_cids[st->diverted_count++] = cid;
+    }
+}
+
 bool reprog_setup(reprog_state_t *st, hid_endpoint_t *ep,
                   uint8_t dev_idx, const logid_config_t *cfg) {
     memset(st, 0, sizeof(*st));
@@ -63,28 +69,52 @@ bool reprog_setup(reprog_state_t *st, hid_endpoint_t *ep,
                         cfg->gesture_right != ACTION_NONE);
     if (any_gesture) {
         bool ok = reprog_set_divert(ep, dev_idx, CID_GESTURE_BTN, true, true);
+        if (ok) record_divert(st, CID_GESTURE_BTN);
         printf("[reprog] Divert Gesture (0x%04X) + RawXY (%s)\n", CID_GESTURE_BTN, ok ? "ok" : "fail");
     }
     if (cfg->btn_mode_shift != ACTION_NONE) {
-        reprog_set_divert(ep, dev_idx, CID_MODE_SHIFT, true, false);
+        if (reprog_set_divert(ep, dev_idx, CID_MODE_SHIFT, true, false)) {
+            record_divert(st, CID_MODE_SHIFT);
+        }
     }
     if (cfg->btn_back != ACTION_NONE) {
-        reprog_set_divert(ep, dev_idx, CID_BACK_BTN, true, false);
+        if (reprog_set_divert(ep, dev_idx, CID_BACK_BTN, true, false)) {
+            record_divert(st, CID_BACK_BTN);
+        }
     }
     if (cfg->btn_forward != ACTION_NONE) {
-        reprog_set_divert(ep, dev_idx, CID_FORWARD_BTN, true, false);
+        if (reprog_set_divert(ep, dev_idx, CID_FORWARD_BTN, true, false)) {
+            record_divert(st, CID_FORWARD_BTN);
+        }
     }
     if (cfg->btn_middle != ACTION_NONE) {
-        reprog_set_divert(ep, dev_idx, CID_MIDDLE_BTN, true, false);
+        if (reprog_set_divert(ep, dev_idx, CID_MIDDLE_BTN, true, false)) {
+            record_divert(st, CID_MIDDLE_BTN);
+        }
     }
 
     /* If device supports 0x2150 Thumbwheel (MX Master 3/3S) and volume mode is enabled, divert it */
     if (cfg->thumbwheel_volume &&
         hidpp_get_feature_index(ep, dev_idx, FEAT_THUMBWHEEL, &st->thumb_feat_idx)) {
         bool ok = mx_master_set_thumbwheel(ep, dev_idx, cfg->invert_thumbwheel, true);
+        if (ok) st->thumb_diverted = true;
         printf("[reprog] Divert Thumbwheel (0x2150) -> volume (%s)\n", ok ? "ok" : "fail");
     }
     return true;
+}
+
+void reprog_teardown(reprog_state_t *st) {
+    if (!st || !st->ep) return;
+    for (size_t i = 0; i < st->diverted_count; i++) {
+        bool ok = reprog_set_divert(st->ep, st->dev_idx, st->diverted_cids[i], false, false);
+        printf("[reprog] Restore CID 0x%04X (%s)\n", st->diverted_cids[i], ok ? "ok" : "fail");
+    }
+    st->diverted_count = 0;
+    if (st->thumb_diverted) {
+        bool ok = mx_master_set_thumbwheel(st->ep, st->dev_idx, st->cfg.invert_thumbwheel, false);
+        printf("[reprog] Restore Thumbwheel (0x2150) (%s)\n", ok ? "ok" : "fail");
+        st->thumb_diverted = false;
+    }
 }
 
 static bool cid_in_list(uint16_t cid, const uint16_t list[4]) {

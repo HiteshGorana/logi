@@ -117,9 +117,15 @@ static void input_report_cb(void *context,
 
     /* Dispatch unsolicited HID++ 2.0 notifications (sw_id == 0) immediately */
     if (len >= 4 && (report[0] == HIDPP_REPORT_SHORT || report[0] == HIDPP_REPORT_LONG) &&
-        (report[3] & 0x0F) == 0 && ep->event_cb) {
-        ep->event_cb(ep->event_ctx, report, len);
-        return;
+        report[2] != 0xFF && report[2] != 0x8F && (report[3] & 0x0F) == 0) {
+        pthread_mutex_lock(&ep->lock);
+        hid_event_cb_t cb = ep->event_cb;
+        void *cb_ctx = ep->event_ctx;
+        pthread_mutex_unlock(&ep->lock);
+        if (cb) {
+            cb(cb_ctx, report, len);
+            return;
+        }
     }
 
     pthread_mutex_lock(&ep->lock);
