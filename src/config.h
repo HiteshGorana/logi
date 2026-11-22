@@ -56,6 +56,7 @@ typedef struct {
 
     /* [tiling] */
     bool tiling_enabled;
+    bool tiling_snap_areas;
     int tiling_gap;
     tile_shortcut_t tile_shortcuts[TILE_COUNT];
 

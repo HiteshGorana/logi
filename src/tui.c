@@ -152,6 +152,7 @@ typedef enum {
     ROW_DISABLE_KEYS,
 
     ROW_TILE_ENABLED,
+    ROW_TILE_SNAP_AREAS,
     ROW_TILE_GAP,
     ROW_TILE_MAXIMIZE,
     ROW_TILE_MAX_HEIGHT,
@@ -227,6 +228,7 @@ static const ui_item_t k_items[] = {
     { TAB_KEYBOARD, ROW_DISABLE_KEYS,      "disable_keys_mask",    "[mx_keys] disable_keys_mask",      "0x4521 DisableKeys",     "Bitmask: 0x01 Caps, 0x02 Num, 0x04 Scr, 0x08 Ins." },
 
     { TAB_TILING,   ROW_TILE_ENABLED,      "enabled",              "[tiling] enabled",                 "AXUIElement + Tap",      "Enable global window-tiling keyboard shortcuts." },
+    { TAB_TILING,   ROW_TILE_SNAP_AREAS,   "snap_areas",           "[tiling] snap_areas",              "Drag-to-Edge Snap",      "Drag a window to any screen edge or corner to snap." },
     { TAB_TILING,   ROW_TILE_GAP,          "gap",                  "[tiling] gap",                     "AXUIElement Geometry",   "Window & screen edge gap in pixels (0..64)." },
     { TAB_TILING,   ROW_TILE_MAXIMIZE,     "maximize",             "[tiling] maximize",                "Maximize (100%)",        "Toggle default shortcut (ctrl+opt+return)." },
     { TAB_TILING,   ROW_TILE_MAX_HEIGHT,   "maximize_height",      "[tiling] maximize_height",         "Maximize Height",        "Toggle default shortcut (ctrl+opt+shift+up)." },
@@ -490,6 +492,9 @@ static void modify_item(logid_config_t *cfg, row_id_t id, int delta) {
         case ROW_TILE_ENABLED:
             cfg->tiling_enabled = !cfg->tiling_enabled;
             break;
+        case ROW_TILE_SNAP_AREAS:
+            cfg->tiling_snap_areas = !cfg->tiling_snap_areas;
+            break;
         case ROW_TILE_GAP: {
             int v = cfg->tiling_gap + delta * 2;
             if (v < 0) v = 0;
@@ -692,6 +697,7 @@ static void format_plain_val(const logid_config_t *cfg, row_id_t id, char *buf, 
         case ROW_OS_LAYOUT:         snprintf(buf, cap, "%s", cfg->os_layout == 0 ? "macOS (0)" : "Win/Linux (1)"); break;
         case ROW_DISABLE_KEYS:      snprintf(buf, cap, "0x%02X", cfg->disable_keys_mask); break;
         case ROW_TILE_ENABLED:      snprintf(buf, cap, "%s", cfg->tiling_enabled ? "ON" : "OFF"); break;
+        case ROW_TILE_SNAP_AREAS:   snprintf(buf, cap, "%s", cfg->tiling_snap_areas ? "ON" : "OFF"); break;
         case ROW_TILE_GAP:          snprintf(buf, cap, "%d px", cfg->tiling_gap); break;
         case ROW_TILE_MAXIMIZE:     tile_format_shortcut(&cfg->tile_shortcuts[TILE_MAXIMIZE], buf, cap); break;
         case ROW_TILE_MAX_HEIGHT:   tile_format_shortcut(&cfg->tile_shortcuts[TILE_MAXIMIZE_HEIGHT], buf, cap); break;

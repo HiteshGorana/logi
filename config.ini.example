@@ -36,6 +36,7 @@ middle = none
 
 [tiling]
 enabled = true
+snap_areas = true               # drag a window to screen edge/corner to snap
 gap = 0
 maximize = ctrl+opt+return
 maximize_height = ctrl+opt+shift+up

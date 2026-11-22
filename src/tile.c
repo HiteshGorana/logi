@@ -710,3 +710,101 @@ bool tile_execute(tile_action_t action, int gap_px) {
     CFRelease(app);
     return true;
 }
+
+/* ── Drag-to-Edge Snap Areas ────────────────────────────────────────────── */
+static bool g_snap_tracking = false;
+static bool g_snap_is_window_drag = false;
+static CGPoint g_snap_down_pt = {0, 0};
+static CGPoint g_snap_win_start_origin = {0, 0};
+static bool g_snap_have_win_origin = false;
+
+void tile_snap_on_mouse_down(CGPoint pt) {
+    g_snap_tracking = true;
+    g_snap_is_window_drag = false;
+    g_snap_down_pt = pt;
+    g_snap_have_win_origin = false;
+
+    AXUIElementRef app = NULL, win = NULL;
+    if (get_focused_window(&app, &win, NULL)) {
+        CGRect f;
+        if (ax_get_frame(win, &f)) {
+            g_snap_win_start_origin = f.origin;
+            g_snap_have_win_origin = true;
+        }
+        CFRelease(win);
+        CFRelease(app);
+    }
+}
+
+void tile_snap_on_mouse_drag(CGPoint pt) {
+    if (!g_snap_tracking || g_snap_is_window_drag || !g_snap_have_win_origin) return;
+    double dx = fabs(pt.x - g_snap_down_pt.x);
+    double dy = fabs(pt.y - g_snap_down_pt.y);
+    if (dx < 10.0 && dy < 10.0) return;
+
+    /* Confirm the focused window actually moved (ignore text selection / file drags) */
+    AXUIElementRef app = NULL, win = NULL;
+    if (get_focused_window(&app, &win, NULL)) {
+        CGRect f;
+        if (ax_get_frame(win, &f)) {
+            if (fabs(f.origin.x - g_snap_win_start_origin.x) > 4.0 ||
+                fabs(f.origin.y - g_snap_win_start_origin.y) > 4.0) {
+                g_snap_is_window_drag = true;
+            }
+        }
+        CFRelease(win);
+        CFRelease(app);
+    }
+}
+
+static tile_action_t snap_action_for_point(CGPoint pt) {
+    CGDirectDisplayID disps[8];
+    uint32_t dcount = get_displays(disps, 8);
+    if (dcount == 0) return TILE_NONE;
+
+    CGRect b = CGDisplayBounds(disps[0]);
+    for (uint32_t i = 0; i < dcount; i++) {
+        CGRect db = CGDisplayBounds(disps[i]);
+        if (CGRectContainsPoint(db, pt)) {
+            b = db;
+            break;
+        }
+    }
+
+    const double edge = 14.0;
+    const double corner = 48.0;
+    double left_d   = pt.x - b.origin.x;
+    double right_d  = (b.origin.x + b.size.width) - pt.x;
+    double top_d    = pt.y - b.origin.y;
+    double bottom_d = (b.origin.y + b.size.height) - pt.y;
+
+    bool near_l = left_d <= edge;
+    bool near_r = right_d <= edge;
+    bool near_t = top_d <= edge + 25.0; /* account for menu bar */
+    bool near_b = bottom_d <= edge;
+
+    if ((near_l && top_d <= corner + 25.0) || (near_t && left_d <= corner))  return TILE_TOP_LEFT;
+    if ((near_r && top_d <= corner + 25.0) || (near_t && right_d <= corner)) return TILE_TOP_RIGHT;
+    if ((near_l && bottom_d <= corner)     || (near_b && left_d <= corner))  return TILE_BOTTOM_LEFT;
+    if ((near_r && bottom_d <= corner)     || (near_b && right_d <= corner)) return TILE_BOTTOM_RIGHT;
+
+    if (near_t) return TILE_MAXIMIZE;
+    if (near_l) return TILE_LEFT;
+    if (near_r) return TILE_RIGHT;
+    if (near_b) return TILE_BOTTOM;
+    return TILE_NONE;
+}
+
+tile_action_t tile_snap_on_mouse_up(CGPoint pt, int gap_px) {
+    bool was_drag = g_snap_tracking && g_snap_is_window_drag;
+    g_snap_tracking = false;
+    g_snap_is_window_drag = false;
+    g_snap_have_win_origin = false;
+    if (!was_drag) return TILE_NONE;
+
+    tile_action_t act = snap_action_for_point(pt);
+    if (act != TILE_NONE) {
+        tile_execute(act, gap_px);
+    }
+    return act;
+}

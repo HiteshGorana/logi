@@ -12,6 +12,7 @@ void config_init(logid_config_t *cfg) {
     cfg->smartshift_torque = 50;
     cfg->hires = true;
     cfg->tiling_enabled = true;
+    cfg->tiling_snap_areas = true;
     cfg->tiling_gap = 0;
     tile_init_default_shortcuts(cfg->tile_shortcuts);
     cfg->trackpad_enabled = true;
@@ -132,6 +133,8 @@ bool config_load(logid_config_t *cfg, const char *path) {
         } else if (strcasecmp(section, "tiling") == 0) {
             if (strcasecmp(key, "enabled") == 0) {
                 cfg->tiling_enabled = parse_bool(val);
+            } else if (strcasecmp(key, "snap_areas") == 0) {
+                cfg->tiling_snap_areas = parse_bool(val);
             } else if (strcasecmp(key, "gap") == 0) {
                 cfg->tiling_gap = atoi(val);
                 if (cfg->tiling_gap < 0) cfg->tiling_gap = 0;
@@ -215,6 +218,7 @@ bool config_save(const logid_config_t *cfg, const char *path) {
 
     fprintf(f, "[tiling]\n");
     fprintf(f, "enabled = %s\n", cfg->tiling_enabled ? "true" : "false");
+    fprintf(f, "snap_areas = %s\n", cfg->tiling_snap_areas ? "true" : "false");
     fprintf(f, "gap = %d\n", cfg->tiling_gap);
     for (int i = 1; i < TILE_COUNT; i++) {
         if (cfg->tile_shortcuts[i].enabled) {

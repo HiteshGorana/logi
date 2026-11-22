@@ -57,6 +57,7 @@ static bool g_thumbwheel_volume = false;
 static bool g_thumbwheel_invert = false;
 static bool g_invert_mouse_scroll = false;
 static bool g_tiling_enabled = false;
+static bool g_tiling_snap_areas = false;
 static int g_tiling_gap = 0;
 static tile_shortcut_t g_tile_shortcuts[TILE_COUNT];
 static bool g_trackpad_enabled = false;
@@ -81,9 +82,28 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
         }
         return event;
     }
-    if (type == kCGEventLeftMouseDown && g_trackpad_enabled) {
-        if (trackpad_handle_left_click()) {
+    if (type == kCGEventLeftMouseDown) {
+        if (g_trackpad_enabled && trackpad_handle_left_click()) {
             return NULL; /* swallow native left click when 3/4-finger or corner click matched */
+        }
+        if (g_tiling_enabled && g_tiling_snap_areas) {
+            tile_snap_on_mouse_down(CGEventGetLocation(event));
+        }
+        return event;
+    }
+    if (type == kCGEventLeftMouseDragged) {
+        if (g_tiling_enabled && g_tiling_snap_areas) {
+            tile_snap_on_mouse_drag(CGEventGetLocation(event));
+        }
+        return event;
+    }
+    if (type == kCGEventLeftMouseUp) {
+        if (g_tiling_enabled && g_tiling_snap_areas) {
+            tile_action_t act = tile_snap_on_mouse_up(CGEventGetLocation(event), g_tiling_gap);
+            if (act != TILE_NONE) {
+                const tile_meta_t *m = tile_get_meta(act);
+                log_info("snap", "%s", m ? m->name : "?");
+            }
         }
         return event;
     }
@@ -269,6 +289,7 @@ static void daemon_reload(const char *cfg_path) {
     g_thumbwheel_invert = cfg.invert_thumbwheel;
     g_invert_mouse_scroll = cfg.has_hires_wheel && cfg.invert_scroll;
     g_tiling_enabled = cfg.tiling_enabled;
+    g_tiling_snap_areas = cfg.tiling_snap_areas;
     g_tiling_gap = cfg.tiling_gap;
     memcpy(g_tile_shortcuts, cfg.tile_shortcuts, sizeof(g_tile_shortcuts));
     g_trackpad_enabled = cfg.trackpad_enabled;
@@ -461,12 +482,14 @@ static int run_daemon(const char *cfg_path) {
         IOHIDManagerOpen(mgr, kIOHIDOptionsTypeNone);
     }
 
-    /* Event tap for MX Master 2S thumbwheel volume + tiling hotkeys + trackpad click gestures */
+    /* Event tap for thumbwheel volume + tiling hotkeys + snap areas + trackpad click gestures */
     g_scroll_tap = CGEventTapCreate(
         kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
         CGEventMaskBit(kCGEventScrollWheel) |
         CGEventMaskBit(kCGEventKeyDown) |
-        CGEventMaskBit(kCGEventLeftMouseDown),
+        CGEventMaskBit(kCGEventLeftMouseDown) |
+        CGEventMaskBit(kCGEventLeftMouseDragged) |
+        CGEventMaskBit(kCGEventLeftMouseUp),
         scroll_tap_cb, NULL);
     CFRunLoopSourceRef tap_src = NULL;
     if (g_scroll_tap) {
