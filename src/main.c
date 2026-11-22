@@ -1,6 +1,7 @@
 #include "config.h"
 #include "hid_transport.h"
 #include "hidpp.h"
+#include "log.h"
 #include "mx_keys.h"
 #include "mx_master.h"
 #include "reprog.h"
@@ -65,8 +66,7 @@ static time_t g_last_reload = 0;
 static void on_trackpad_gesture(void *ctx, trackpad_gesture_t g, action_kind_t act) {
     (void)ctx;
     const trackpad_meta_t *m = trackpad_get_meta(g);
-    printf("[trackpad] %s -> %s\n", m ? m->name : "?", action_name(act));
-    fflush(stdout);
+    log_info("trackpad", "%s -> %s", m ? m->name : "?", action_name(act));
     inject_action(act);
 }
 
@@ -76,7 +76,7 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
     (void)refcon;
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
         if (g_scroll_tap) {
-            fprintf(stderr, "[daemon] Event tap disabled by macOS; re-enabling.\n");
+            log_warn("daemon", "Event tap disabled by macOS; re-enabling");
             CGEventTapEnable(g_scroll_tap, true);
         }
         return event;
@@ -93,8 +93,7 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
         tile_action_t act = tile_match_keydown(kc, fl, g_tile_shortcuts);
         if (act != TILE_NONE) {
             const tile_meta_t *m = tile_get_meta(act);
-            printf("[tile] %s\n", m ? m->name : "?");
-            fflush(stdout);
+            log_info("tile", "%s", m ? m->name : "?");
             tile_execute(act, g_tiling_gap);
             return NULL; /* swallow matched tiling hotkey */
         }
@@ -189,24 +188,24 @@ static void apply_to_device(hid_endpoint_t *ep, uint8_t dev_idx,
     if (dev_type == 3) { /* Mouse (MX Master) */
         if (cfg->has_dpi) {
             bool ok = mx_master_set_dpi(ep, dev_idx, cfg->dpi);
-            printf("[apply] %s: DPI=%u (%s)\n", name, cfg->dpi, ok ? "ok" : "skip/fail");
+            log_info("apply", "%s | DPI=%u (%s)", name, cfg->dpi, ok ? "ok" : "skip");
         }
         if (cfg->has_smartshift) {
             bool ok = mx_master_set_smartshift(ep, dev_idx, cfg->smartshift_mode,
                                                cfg->smartshift_threshold, cfg->smartshift_torque);
-            printf("[apply] %s: SmartShift mode=%u thresh=%u (%s)\n",
-                   name, cfg->smartshift_mode, cfg->smartshift_threshold, ok ? "ok" : "skip/fail");
+            log_info("apply", "%s | SmartShift mode=%u thresh=%u (%s)",
+                     name, cfg->smartshift_mode, cfg->smartshift_threshold, ok ? "ok" : "skip");
         }
         if (cfg->has_hires_wheel) {
             bool ok = mx_master_set_hires_wheel(ep, dev_idx, cfg->hires, cfg->invert_scroll, false);
             if (ok) g_invert_mouse_scroll = false; /* handled in mouse hardware; trackpad untouched */
-            printf("[apply] %s: HiRes=%d invert=%d (%s)\n",
-                   name, cfg->hires, cfg->invert_scroll, ok ? "ok" : "skip/fail");
+            log_info("apply", "%s | HiRes=%d invert=%d (%s)",
+                     name, cfg->hires, cfg->invert_scroll, ok ? "ok" : "skip");
         }
         if (cfg->has_thumbwheel) {
             bool ok = mx_master_set_thumbwheel(ep, dev_idx, cfg->invert_thumbwheel, false);
-            printf("[apply] %s: Thumbwheel invert=%d (%s)\n",
-                   name, cfg->invert_thumbwheel, ok ? "ok" : "skip/fail");
+            log_info("apply", "%s | Thumbwheel invert=%d (%s)",
+                     name, cfg->invert_thumbwheel, ok ? "ok" : "skip");
         }
         if (arm_reprog && g_reprog_count < MAX_DEVICES) {
             if (reprog_setup(&g_reprog[g_reprog_count], ep, dev_idx, cfg)) {
@@ -216,21 +215,21 @@ static void apply_to_device(hid_endpoint_t *ep, uint8_t dev_idx,
     } else if (dev_type == 0) { /* Keyboard (MX Keys) */
         if (cfg->has_fn_lock) {
             bool ok = mx_keys_set_fn_lock(ep, dev_idx, cfg->fn_lock);
-            printf("[apply] %s: FnLock=%d (%s)\n", name, cfg->fn_lock, ok ? "ok" : "skip/fail");
+            log_info("apply", "%s | FnLock=%d (%s)", name, cfg->fn_lock, ok ? "ok" : "skip");
         }
         if (cfg->has_backlight) {
             bool ok = mx_keys_set_backlight(ep, dev_idx, cfg->backlight_enabled, cfg->backlight_level);
-            printf("[apply] %s: Backlight=%d level=%u (%s)\n",
-                   name, cfg->backlight_enabled, cfg->backlight_level, ok ? "ok" : "skip/fail");
+            log_info("apply", "%s | Backlight=%d level=%u (%s)",
+                     name, cfg->backlight_enabled, cfg->backlight_level, ok ? "ok" : "skip");
         }
         if (cfg->has_os_layout) {
             bool ok = mx_keys_set_os_layout(ep, dev_idx, cfg->os_layout);
-            printf("[apply] %s: OSLayout=%u (%s)\n", name, cfg->os_layout, ok ? "ok" : "skip/fail");
+            log_info("apply", "%s | OSLayout=%u (%s)", name, cfg->os_layout, ok ? "ok" : "skip");
         }
         if (cfg->has_disable_keys) {
             bool ok = mx_keys_set_disabled_keys(ep, dev_idx, cfg->disable_keys_mask);
-            printf("[apply] %s: DisableKeys=0x%02X (%s)\n",
-                   name, cfg->disable_keys_mask, ok ? "ok" : "skip/fail");
+            log_info("apply", "%s | DisableKeys=0x%02X (%s)",
+                     name, cfg->disable_keys_mask, ok ? "ok" : "skip");
         }
     }
 }
@@ -400,8 +399,7 @@ static void power_cb(void *refcon, io_service_t service, uint32_t msg_type, void
             IOAllowPowerChange(g_pwr_root, (long)msg_arg);
             break;
         case kIOMessageSystemHasPoweredOn:
-            printf("[daemon] System woke from sleep; scheduling reload in 1.5s...\n");
-            fflush(stdout);
+            log_info("daemon", "System woke from sleep; scheduling reload in 1.5s");
             schedule_reload(1.5);
             break;
         default:
@@ -417,8 +415,7 @@ static void hotplug_cb(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef dev
     /* IOHIDManager fires matching callbacks immediately on startup for already-attached devices;
      * debounce reloads within 3 seconds of the last reload. */
     if (time(NULL) - g_last_reload < 3) return;
-    printf("[daemon] Logitech device connected; scheduling reload in 0.5s...\n");
-    fflush(stdout);
+    log_info("daemon", "Logitech device connected; scheduling reload in 0.5s");
     schedule_reload(0.5);
 }
 
@@ -437,7 +434,7 @@ static int run_daemon(const char *cfg_path) {
         CFRunLoopAddSource(g_main_rl, g_event_src, kCFRunLoopCommonModes);
     }
 
-    printf("[daemon] Starting logid-c background daemon...\n");
+    log_info("daemon", "Starting logid-c (config: %s)", cfg_path ? cfg_path : "~/.config/logid-c/config.ini");
     daemon_reload(cfg_path);
 
     IONotificationPortRef pwr_port = NULL;
@@ -477,12 +474,11 @@ static int run_daemon(const char *cfg_path) {
         CFRunLoopAddSource(g_main_rl, tap_src, kCFRunLoopCommonModes);
         CGEventTapEnable(g_scroll_tap, true);
     } else {
-        fprintf(stderr, "warn: CGEventTapCreate failed (grant Accessibility permission for thumbwheel/tiling).\n");
+        log_warn("daemon", "CGEventTapCreate failed (grant Accessibility permission)");
     }
 
-    printf("[daemon] Ready (%zu Logitech endpoint(s), %d trackpad(s), tiling: %s). Press Ctrl+C to stop.\n",
-           g_ep_count, g_trackpad_count, (g_tiling_enabled && g_scroll_tap) ? "enabled" : "off");
-    fflush(stdout);
+    log_info("daemon", "Ready | hid=%zu trackpad=%d tiling=%s (Ctrl+C to stop)",
+             g_ep_count, g_trackpad_count, (g_tiling_enabled && g_scroll_tap) ? "on" : "off");
 
     CFRunLoopRun();
 
@@ -519,7 +515,7 @@ static int run_daemon(const char *cfg_path) {
         IOServiceClose(g_pwr_root);
         IONotificationPortDestroy(pwr_port);
     }
-    printf("[daemon] Stopped.\n");
+    log_info("daemon", "Stopped");
     return 0;
 }
 

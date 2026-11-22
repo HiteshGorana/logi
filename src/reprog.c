@@ -1,6 +1,7 @@
 #include "reprog.h"
 #include "hidpp.h"
 #include "inject.h"
+#include "log.h"
 #include "mx_master.h"
 
 #include <stdio.h>
@@ -29,8 +30,7 @@ bool reprog_set_divert(hid_endpoint_t *ep, uint8_t dev_idx,
 
 static void run_action(reprog_state_t *st, action_kind_t act) {
     if (act == ACTION_NONE) return;
-    printf("[reprog] Triggering action %d\n", (int)act);
-    fflush(stdout);
+    log_info("reprog", "action -> %s", action_name(act));
     if (act == ACTION_SMARTSHIFT_TOGGLE) {
         smartshift_state_t ss = mx_master_get_smartshift(st->ep, st->dev_idx);
         if (ss.supported) {
@@ -70,7 +70,7 @@ bool reprog_setup(reprog_state_t *st, hid_endpoint_t *ep,
     if (any_gesture) {
         bool ok = reprog_set_divert(ep, dev_idx, CID_GESTURE_BTN, true, true);
         if (ok) record_divert(st, CID_GESTURE_BTN);
-        printf("[reprog] Divert Gesture (0x%04X) + RawXY (%s)\n", CID_GESTURE_BTN, ok ? "ok" : "fail");
+        log_info("reprog", "Divert Gesture 0x%04X + RawXY (%s)", CID_GESTURE_BTN, ok ? "ok" : "fail");
     }
     if (cfg->btn_mode_shift != ACTION_NONE) {
         if (reprog_set_divert(ep, dev_idx, CID_MODE_SHIFT, true, false)) {
@@ -107,12 +107,12 @@ void reprog_teardown(reprog_state_t *st) {
     if (!st || !st->ep) return;
     for (size_t i = 0; i < st->diverted_count; i++) {
         bool ok = reprog_set_divert(st->ep, st->dev_idx, st->diverted_cids[i], false, false);
-        printf("[reprog] Restore CID 0x%04X (%s)\n", st->diverted_cids[i], ok ? "ok" : "fail");
+        log_info("reprog", "Restore CID 0x%04X (%s)", st->diverted_cids[i], ok ? "ok" : "fail");
     }
     st->diverted_count = 0;
     if (st->thumb_diverted) {
         bool ok = mx_master_set_thumbwheel(st->ep, st->dev_idx, st->cfg.invert_thumbwheel, false);
-        printf("[reprog] Restore Thumbwheel (0x2150) (%s)\n", ok ? "ok" : "fail");
+        log_info("reprog", "Restore Thumbwheel 0x2150 (%s)", ok ? "ok" : "fail");
         st->thumb_diverted = false;
     }
 }
