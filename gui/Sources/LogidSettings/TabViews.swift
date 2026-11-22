@@ -32,6 +32,22 @@ struct KeycapBadge: View {
     }
 }
 
+struct SettingsIconBadge: View {
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(color.gradient)
+                .frame(width: 28, height: 28)
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+    }
+}
+
 // MARK: - 1. Mouse Tab
 struct MouseTabView: View {
     @ObservedObject var store: ConfigStore
@@ -39,16 +55,9 @@ struct MouseTabView: View {
 
     var body: some View {
         Form {
-            Section("Connected Device") {
+            Section {
                 HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.12))
-                            .frame(width: 36, height: 36)
-                        Image(systemName: "computermouse.fill")
-                            .font(.system(size: 17))
-                            .foregroundStyle(Color.accentColor)
-                    }
+                    SettingsIconBadge(symbol: "computermouse.fill", color: .blue)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(store.live.name)
                             .font(.headline)
@@ -65,17 +74,25 @@ struct MouseTabView: View {
                     Button("Refresh") { store.refreshLive() }
                         .controlSize(.small)
                 }
+            } header: {
+                Text("Connected Device")
             }
 
             Section("Tracking & SmartShift") {
                 LabeledContent("Pointer Speed (DPI)") {
                     HStack(spacing: 8) {
-                        Slider(value: $store.config.dpi, in: 200...8000, step: 100)
-                            .frame(width: 180)
+                        Slider(
+                            value: Binding(
+                                get: { store.config.dpi },
+                                set: { store.config.dpi = ($0 / 100.0).rounded() * 100.0 }
+                            ),
+                            in: 200...8000
+                        )
+                        .frame(width: 190)
                         Text("\(Int(store.config.dpi))")
-                            .font(.body.monospacedDigit())
+                            .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .frame(width: 42, alignment: .trailing)
+                            .frame(width: 44, alignment: .trailing)
                     }
                 }
 
@@ -100,12 +117,18 @@ struct MouseTabView: View {
 
                 LabeledContent("Auto-Disengage Threshold") {
                     HStack(spacing: 8) {
-                        Slider(value: $store.config.smartshiftThreshold, in: 1...255, step: 5)
-                            .frame(width: 180)
+                        Slider(
+                            value: Binding(
+                                get: { store.config.smartshiftThreshold },
+                                set: { store.config.smartshiftThreshold = ($0 / 5.0).rounded() * 5.0 }
+                            ),
+                            in: 1...255
+                        )
+                        .frame(width: 190)
                         Text(Int(store.config.smartshiftThreshold) == 255 ? "Off" : "\(Int(store.config.smartshiftThreshold))")
-                            .font(.body.monospacedDigit())
+                            .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .frame(width: 42, alignment: .trailing)
+                            .frame(width: 44, alignment: .trailing)
                     }
                 }
                 .disabled(store.config.smartshiftMode == "freespin")

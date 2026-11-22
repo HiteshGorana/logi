@@ -35,6 +35,18 @@ enum SettingsTab: Int, CaseIterable, Identifiable {
         case .bsp:      return "square.grid.2x2.fill"
         }
     }
+
+    var tint: Color {
+        switch self {
+        case .mouse:    return .blue
+        case .gestures: return .purple
+        case .buttons:  return .indigo
+        case .keyboard: return .gray
+        case .tiling:   return .teal
+        case .trackpad: return .cyan
+        case .bsp:      return .orange
+        }
+    }
 }
 
 struct PreferencesRootView: View {
@@ -64,7 +76,7 @@ struct PreferencesRootView: View {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(store.live.daemonRunning ? Color.green : Color.secondary.opacity(0.45))
+                        .fill(store.live.daemonRunning ? Color.green : Color.secondary.opacity(0.4))
                         .frame(width: 7, height: 7)
                     Text(store.live.daemonRunning ? "Daemon Active" : "Daemon Stopped")
                         .font(.caption)
@@ -105,7 +117,7 @@ struct PreferencesRootView: View {
             .padding(.vertical, 10)
             .background(.bar)
         }
-        .frame(width: 660, height: 520)
+        .frame(width: 660, height: 595)
         .navigationTitle("")
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -114,7 +126,7 @@ struct PreferencesRootView: View {
                         let isSelected = selectedTab == tab
                         let isHovered = hoveredTab == tab
                         Button {
-                            withAnimation(.easeInOut(duration: 0.12)) {
+                            withAnimation(.easeInOut(duration: 0.14)) {
                                 selectedTab = tab
                             }
                         } label: {
@@ -122,17 +134,18 @@ struct PreferencesRootView: View {
                                 Image(systemName: tab.symbol)
                                     .font(.system(size: 16, weight: .regular))
                                     .symbolRenderingMode(.hierarchical)
+                                    .foregroundStyle(isSelected ? tab.tint : .secondary)
                                     .frame(height: 20)
                                 Text(tab.title)
-                                    .font(.system(size: 10, weight: isSelected ? .medium : .regular))
+                                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
+                                    .foregroundStyle(isSelected ? .primary : .secondary)
                             }
-                            .frame(width: 66, height: 40)
-                            .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.8))
+                            .frame(width: 68, height: 42)
                             .background(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(
                                         isSelected
-                                            ? Color.primary.opacity(0.09)
+                                            ? Color.primary.opacity(0.08)
                                             : (isHovered ? Color.primary.opacity(0.04) : Color.clear)
                                     )
                             )
@@ -154,7 +167,36 @@ struct PreferencesRootView: View {
 struct LogidSettingsApp: App {
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.applicationIconImage = Self.makeNativeMouseIcon()
         NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    private static func makeNativeMouseIcon() -> NSImage {
+        let size = NSSize(width: 512, height: 512)
+        return NSImage(size: size, flipped: false) { rect in
+            let inset = rect.insetBy(dx: 48, dy: 48)
+            let path = NSBezierPath(roundedRect: inset, xRadius: 96, yRadius: 96)
+            let grad = NSGradient(
+                starting: NSColor(calibratedRed: 0.22, green: 0.56, blue: 1.0, alpha: 1.0),
+                ending: NSColor(calibratedRed: 0.04, green: 0.34, blue: 0.88, alpha: 1.0)
+            )
+            grad?.draw(in: path, angle: -90)
+
+            let cfg = NSImage.SymbolConfiguration(pointSize: 220, weight: .regular)
+            if let sym = NSImage(systemSymbolName: "computermouse.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(cfg) {
+                let tinted = NSImage(size: sym.size, flipped: false) { r in
+                    sym.draw(in: r)
+                    NSColor.white.set()
+                    r.fill(using: .sourceAtop)
+                    return true
+                }
+                let x = (rect.width - sym.size.width) / 2
+                let y = (rect.height - sym.size.height) / 2
+                tinted.draw(at: NSPoint(x: x, y: y), from: .zero, operation: .sourceOver, fraction: 1.0)
+            }
+            return true
+        }
     }
 
     var body: some Scene {
