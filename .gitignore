@@ -1,0 +1,4 @@
+build/
+*.o
+logid
+.DS_Store

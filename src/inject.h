@@ -1,0 +1,32 @@
+#ifndef INJECT_H
+#define INJECT_H
+
+#include <stdbool.h>
+
+typedef enum {
+    ACTION_NONE = 0,
+    ACTION_MISSION_CONTROL,
+    ACTION_APP_EXPOSE,
+    ACTION_SPACE_LEFT,
+    ACTION_SPACE_RIGHT,
+    ACTION_BROWSER_BACK,
+    ACTION_BROWSER_FORWARD,
+    ACTION_COPY,
+    ACTION_PASTE,
+    ACTION_SMARTSHIFT_TOGGLE,
+    ACTION_VOLUME_UP,
+    ACTION_VOLUME_DOWN,
+    ACTION_VOLUME_MUTE,
+    ACTION_MEDIA_PLAY,
+    ACTION_MEDIA_NEXT,
+    ACTION_MEDIA_PREV,
+} action_kind_t;
+
+/* Parse an action name string (e.g. "mission_control", "space_left"). */
+action_kind_t action_parse(const char *name);
+
+/* Execute a macOS action via CoreGraphics CGEventPost.
+ * (ACTION_SMARTSHIFT_TOGGLE is handled at the device layer.) */
+void inject_action(action_kind_t action);
+
+#endif /* INJECT_H */

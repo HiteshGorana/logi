@@ -1,0 +1,35 @@
+# Example configuration for logid-c (~/.config/logid-c/config.ini)
+
+[mx_master]
+dpi = 1600
+smartshift_mode = ratchet       # ratchet | freespin
+smartshift_threshold = 30       # 1..254 (255 = off)
+smartshift_torque = 50          # 0..100 (MX Master 3S)
+hires = false                   # false = native macOS wheel (required for MX Master 2S without smooth-scroll divert)
+invert_scroll = true            # reverses mouse scroll wheel in hardware; trackpad keeps system direction
+invert_thumbwheel = false
+thumbwheel_mode = volume        # horizontal | volume (maps thumb wheel to volume up/down)
+
+[mx_keys]
+fn_lock = true                  # true = F1-F12, false = media keys
+backlight = true
+backlight_level = 3             # 0..7
+# os_layout = 0                 # 0 = macOS, 1 = Windows/Linux (device-dependent)
+# disable_keys_mask = 0x00      # bit0=Caps, bit1=Num, bit2=Scroll, bit3=Ins, bit4=Win
+
+[gestures]
+threshold = 50
+click = mission_control
+up = mission_control
+down = app_expose
+left = space_right
+right = space_left
+
+[buttons]
+# Available: mission_control, app_expose, space_left, space_right,
+#            browser_back, browser_forward, copy, paste, smartshift_toggle,
+#            volume_up, volume_down, volume_mute, media_play, media_next, media_prev, none
+mode_shift = smartshift_toggle
+back = browser_back
+forward = browser_forward
+middle = none

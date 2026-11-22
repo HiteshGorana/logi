@@ -1,0 +1,62 @@
+#ifndef CONFIG_H
+#define CONFIG_H
+
+#include "inject.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct {
+    /* [mx_master] */
+    bool has_dpi;
+    uint16_t dpi;
+
+    bool has_smartshift;
+    uint8_t smartshift_mode;      /* 1 = freespin, 2 = ratchet */
+    uint8_t smartshift_threshold; /* 1..254, 255 = off */
+    uint8_t smartshift_torque;    /* 0..100 */
+
+    bool has_hires_wheel;
+    bool hires;
+    bool invert_scroll;
+
+    bool has_thumbwheel;
+    bool invert_thumbwheel;
+    bool thumbwheel_volume; /* true = map thumbwheel horizontal scroll to volume up/down */
+
+    /* [mx_keys] */
+    bool has_fn_lock;
+    bool fn_lock;
+
+    bool has_backlight;
+    bool backlight_enabled;
+    uint8_t backlight_level;
+
+    bool has_os_layout;
+    uint8_t os_layout;
+
+    bool has_disable_keys;
+    uint8_t disable_keys_mask;
+
+    /* [gestures] */
+    int32_t gesture_threshold;
+    action_kind_t gesture_click;
+    action_kind_t gesture_up;
+    action_kind_t gesture_down;
+    action_kind_t gesture_left;
+    action_kind_t gesture_right;
+
+    /* [buttons] */
+    action_kind_t btn_mode_shift;
+    action_kind_t btn_back;
+    action_kind_t btn_forward;
+    action_kind_t btn_middle;
+} logid_config_t;
+
+/* Initialize config with defaults (nothing forced until parsed). */
+void config_init(logid_config_t *cfg);
+
+/* Load INI config from path (if NULL, tries ~/.config/logid-c/config.ini).
+ * Returns true if file was opened and parsed. */
+bool config_load(logid_config_t *cfg, const char *path);
+
+#endif /* CONFIG_H */

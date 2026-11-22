@@ -1,0 +1,404 @@
+#include "config.h"
+#include "hid_transport.h"
+#include "hidpp.h"
+#include "mx_keys.h"
+#include "mx_master.h"
+#include "reprog.h"
+
+#include <ApplicationServices/ApplicationServices.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOMessage.h>
+#include <IOKit/hid/IOHIDManager.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define MAX_ENDPOINTS 16
+#define MAX_DEVICES   16
+#define MAX_FEATURES  64
+
+static volatile sig_atomic_t g_stop = 0;
+static CFRunLoopRef g_main_rl = NULL;
+static io_connect_t g_pwr_root = IO_OBJECT_NULL;
+static const char *g_config_path = NULL;
+
+/* Active daemon state */
+static hid_endpoint_t *g_eps[MAX_ENDPOINTS];
+static size_t g_ep_count = 0;
+static reprog_state_t g_reprog[MAX_DEVICES];
+static size_t g_reprog_count = 0;
+static bool g_thumbwheel_volume = false;
+static bool g_thumbwheel_invert = false;
+static bool g_invert_mouse_scroll = false;
+
+static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
+                                CGEventRef event, void *refcon) {
+    (void)proxy;
+    (void)refcon;
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        return event;
+    }
+    if (type == kCGEventScrollWheel) {
+        /* Only touch discrete mouse scroll wheels (trackpad has IsContinuous == 1) */
+        int64_t is_continuous = CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous);
+        if (!is_continuous) {
+            if (g_thumbwheel_volume) {
+                int64_t h_delta = CGEventGetIntegerValueField(event, kCGScrollWheelEventDeltaAxis2);
+                if (h_delta != 0) {
+                    if (g_thumbwheel_invert) h_delta = -h_delta;
+                    inject_action(h_delta > 0 ? ACTION_VOLUME_UP : ACTION_VOLUME_DOWN);
+                    return NULL; /* swallow horizontal scroll */
+                }
+            }
+            if (g_invert_mouse_scroll) {
+                int64_t d1 = CGEventGetIntegerValueField(event, kCGScrollWheelEventDeltaAxis1);
+                int64_t p1 = CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1);
+                double f1  = CGEventGetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis1);
+                if (d1 != 0 || p1 != 0 || f1 != 0.0) {
+                    CGEventSetIntegerValueField(event, kCGScrollWheelEventDeltaAxis1, -d1);
+                    CGEventSetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1, -p1);
+                    CGEventSetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis1, -f1);
+                }
+            }
+        }
+    }
+    return event;
+}
+
+static void handle_signal(int sig) {
+    (void)sig;
+    g_stop = 1;
+    if (g_main_rl) CFRunLoopStop(g_main_rl);
+}
+
+static void on_hidpp_event(void *ctx, const uint8_t *report, size_t len) {
+    hid_endpoint_t *ep = (hid_endpoint_t *)ctx;
+    for (size_t i = 0; i < g_reprog_count; i++) {
+        if (g_reprog[i].ep == ep) {
+            reprog_on_report(&g_reprog[i], report, len);
+        }
+    }
+}
+
+static void apply_to_device(hid_endpoint_t *ep, uint8_t dev_idx,
+                            const logid_config_t *cfg, bool arm_reprog) {
+    uint8_t maj = 0, min = 0;
+    if (!hidpp_ping(ep, dev_idx, &maj, &min)) return;
+
+    char name[128] = "(unknown)";
+    uint8_t dev_type = 0xFF;
+    hidpp_get_device_name(ep, dev_idx, name, sizeof(name), &dev_type);
+
+    if (dev_type == 3) { /* Mouse (MX Master) */
+        if (cfg->has_dpi) {
+            bool ok = mx_master_set_dpi(ep, dev_idx, cfg->dpi);
+            printf("[apply] %s: DPI=%u (%s)\n", name, cfg->dpi, ok ? "ok" : "skip/fail");
+        }
+        if (cfg->has_smartshift) {
+            bool ok = mx_master_set_smartshift(ep, dev_idx, cfg->smartshift_mode,
+                                               cfg->smartshift_threshold, cfg->smartshift_torque);
+            printf("[apply] %s: SmartShift mode=%u thresh=%u (%s)\n",
+                   name, cfg->smartshift_mode, cfg->smartshift_threshold, ok ? "ok" : "skip/fail");
+        }
+        if (cfg->has_hires_wheel) {
+            bool ok = mx_master_set_hires_wheel(ep, dev_idx, cfg->hires, cfg->invert_scroll, false);
+            if (ok) g_invert_mouse_scroll = false; /* handled in mouse hardware; trackpad untouched */
+            printf("[apply] %s: HiRes=%d invert=%d (%s)\n",
+                   name, cfg->hires, cfg->invert_scroll, ok ? "ok" : "skip/fail");
+        }
+        if (cfg->has_thumbwheel) {
+            bool ok = mx_master_set_thumbwheel(ep, dev_idx, cfg->invert_thumbwheel, false);
+            printf("[apply] %s: Thumbwheel invert=%d (%s)\n",
+                   name, cfg->invert_thumbwheel, ok ? "ok" : "skip/fail");
+        }
+        if (arm_reprog && g_reprog_count < MAX_DEVICES) {
+            if (reprog_setup(&g_reprog[g_reprog_count], ep, dev_idx, cfg)) {
+                g_reprog_count++;
+            }
+        }
+    } else if (dev_type == 0) { /* Keyboard (MX Keys) */
+        if (cfg->has_fn_lock) {
+            bool ok = mx_keys_set_fn_lock(ep, dev_idx, cfg->fn_lock);
+            printf("[apply] %s: FnLock=%d (%s)\n", name, cfg->fn_lock, ok ? "ok" : "skip/fail");
+        }
+        if (cfg->has_backlight) {
+            bool ok = mx_keys_set_backlight(ep, dev_idx, cfg->backlight_enabled, cfg->backlight_level);
+            printf("[apply] %s: Backlight=%d level=%u (%s)\n",
+                   name, cfg->backlight_enabled, cfg->backlight_level, ok ? "ok" : "skip/fail");
+        }
+        if (cfg->has_os_layout) {
+            bool ok = mx_keys_set_os_layout(ep, dev_idx, cfg->os_layout);
+            printf("[apply] %s: OSLayout=%u (%s)\n", name, cfg->os_layout, ok ? "ok" : "skip/fail");
+        }
+        if (cfg->has_disable_keys) {
+            bool ok = mx_keys_set_disabled_keys(ep, dev_idx, cfg->disable_keys_mask);
+            printf("[apply] %s: DisableKeys=0x%02X (%s)\n",
+                   name, cfg->disable_keys_mask, ok ? "ok" : "skip/fail");
+        }
+    }
+}
+
+static void daemon_close_endpoints(void) {
+    for (size_t i = 0; i < g_ep_count; i++) {
+        hid_transport_set_event_callback(g_eps[i], NULL, NULL);
+        hid_transport_close(g_eps[i]);
+        g_eps[i] = NULL;
+    }
+    g_ep_count = 0;
+    g_reprog_count = 0;
+}
+
+static void daemon_reload(const char *cfg_path) {
+    daemon_close_endpoints();
+
+    logid_config_t cfg;
+    config_init(&cfg);
+    if (!config_load(&cfg, cfg_path)) {
+        fprintf(stderr, "warn: config file not found; running with defaults.\n");
+    }
+    g_thumbwheel_volume = cfg.thumbwheel_volume;
+    g_thumbwheel_invert = cfg.invert_thumbwheel;
+    g_invert_mouse_scroll = cfg.has_hires_wheel && cfg.invert_scroll;
+
+    g_ep_count = hid_transport_open_all(g_eps, MAX_ENDPOINTS);
+    for (size_t i = 0; i < g_ep_count; i++) {
+        const hid_endpoint_info_t *info = hid_transport_info(g_eps[i]);
+        if (info->kind == TRANSPORT_BOLT || info->kind == TRANSPORT_UNIFYING) {
+            for (uint8_t slot = 1; slot <= 6; slot++) {
+                apply_to_device(g_eps[i], slot, &cfg, true);
+            }
+        } else {
+            apply_to_device(g_eps[i], HIDPP_DEV_DIRECT, &cfg, true);
+        }
+        hid_transport_set_event_callback(g_eps[i], on_hidpp_event, g_eps[i]);
+    }
+    fflush(stdout);
+}
+
+static void apply_once(const char *cfg_path) {
+    logid_config_t cfg;
+    config_init(&cfg);
+    if (!config_load(&cfg, cfg_path)) {
+        fprintf(stderr, "warn: config file not found; nothing to apply.\n");
+        return;
+    }
+
+    hid_endpoint_t *eps[MAX_ENDPOINTS];
+    size_t n = hid_transport_open_all(eps, MAX_ENDPOINTS);
+    for (size_t i = 0; i < n; i++) {
+        const hid_endpoint_info_t *info = hid_transport_info(eps[i]);
+        if (info->kind == TRANSPORT_BOLT || info->kind == TRANSPORT_UNIFYING) {
+            for (uint8_t slot = 1; slot <= 6; slot++) apply_to_device(eps[i], slot, &cfg, false);
+        } else {
+            apply_to_device(eps[i], HIDPP_DEV_DIRECT, &cfg, false);
+        }
+        hid_transport_close(eps[i]);
+    }
+}
+
+static void probe_device(hid_endpoint_t *ep, uint8_t dev_idx, bool show_features) {
+    uint8_t maj = 0, min = 0;
+    if (!hidpp_ping(ep, dev_idx, &maj, &min)) return;
+
+    char name[128] = "(unknown)";
+    uint8_t dev_type = 0xFF;
+    hidpp_get_device_name(ep, dev_idx, name, sizeof(name), &dev_type);
+    hidpp_battery_t bat = hidpp_get_battery(ep, dev_idx);
+
+    const hid_endpoint_info_t *info = hid_transport_info(ep);
+    printf("  [idx=0x%02X] %s (%s) | HID++ %u.%u | %s (PID 0x%04X)",
+           dev_idx, name, hidpp_device_type_name(dev_type),
+           maj, min, info->transport_name, info->product_id);
+    if (bat.present) {
+        printf(" | Battery: %u%%%s", bat.level, bat.charging ? " (charging)" : "");
+    }
+    printf("\n");
+
+    if (dev_type == 3) {
+        uint16_t dpi = 0;
+        if (mx_master_get_dpi(ep, dev_idx, &dpi)) {
+            printf("      DPI: %u\n", dpi);
+        }
+        smartshift_state_t ss = mx_master_get_smartshift(ep, dev_idx);
+        if (ss.supported) {
+            printf("      SmartShift: mode=%s threshold=%u%s\n",
+                   ss.wheel_mode == 1 ? "freespin" : "ratchet",
+                   ss.auto_disengage,
+                   ss.enhanced ? " (enhanced)" : "");
+        }
+        hires_wheel_state_t hw = mx_master_get_hires_wheel(ep, dev_idx);
+        if (hw.supported) {
+            printf("      HiResWheel: hires=%s invert=%s divert=%s\n",
+                   hw.hires ? "on" : "off",
+                   hw.invert ? "on" : "off",
+                   hw.divert ? "on" : "off");
+        }
+    }
+
+    if (show_features) {
+        hidpp_feature_t feats[MAX_FEATURES];
+        size_t n = hidpp_enumerate_features(ep, dev_idx, feats, MAX_FEATURES);
+        for (size_t i = 0; i < n; i++) {
+            printf("      [%02u] 0x%04X v%u  %s\n",
+                   feats[i].index, feats[i].id, feats[i].version,
+                   hidpp_feature_name(feats[i].id));
+        }
+    }
+}
+
+static void power_cb(void *refcon, io_service_t service, uint32_t msg_type, void *msg_arg) {
+    (void)refcon;
+    (void)service;
+    switch (msg_type) {
+        case kIOMessageCanSystemSleep:
+        case kIOMessageSystemWillSleep:
+            IOAllowPowerChange(g_pwr_root, (long)msg_arg);
+            break;
+        case kIOMessageSystemHasPoweredOn:
+            printf("[daemon] System woke from sleep; reloading devices...\n");
+            fflush(stdout);
+            usleep(1500000);
+            daemon_reload(g_config_path);
+            break;
+        default:
+            break;
+    }
+}
+
+static void hotplug_cb(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef dev) {
+    (void)ctx;
+    (void)res;
+    (void)sender;
+    (void)dev;
+    printf("[daemon] Logitech device connected; reloading...\n");
+    fflush(stdout);
+    usleep(500000);
+    daemon_reload(g_config_path);
+}
+
+static int run_daemon(const char *cfg_path) {
+    g_config_path = cfg_path;
+    signal(SIGINT, handle_signal);
+    signal(SIGTERM, handle_signal);
+
+    printf("[daemon] Starting logid-c background daemon...\n");
+    daemon_reload(cfg_path);
+
+    g_main_rl = CFRunLoopGetCurrent();
+
+    IONotificationPortRef pwr_port = NULL;
+    io_object_t pwr_notifier = IO_OBJECT_NULL;
+    g_pwr_root = IORegisterForSystemPower(NULL, &pwr_port, power_cb, &pwr_notifier);
+    if (g_pwr_root != IO_OBJECT_NULL) {
+        CFRunLoopAddSource(g_main_rl, IONotificationPortGetRunLoopSource(pwr_port),
+                           kCFRunLoopDefaultMode);
+    }
+
+    IOHIDManagerRef mgr = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
+    if (mgr) {
+        int32_t vid = LOGI_VID;
+        CFNumberRef vid_num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &vid);
+        CFStringRef key = CFSTR(kIOHIDVendorIDKey);
+        CFDictionaryRef match = CFDictionaryCreate(
+            kCFAllocatorDefault, (const void **)&key, (const void **)&vid_num, 1,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFRelease(vid_num);
+        IOHIDManagerSetDeviceMatching(mgr, match);
+        CFRelease(match);
+        IOHIDManagerRegisterDeviceMatchingCallback(mgr, hotplug_cb, NULL);
+        IOHIDManagerScheduleWithRunLoop(mgr, g_main_rl, kCFRunLoopDefaultMode);
+        IOHIDManagerOpen(mgr, kIOHIDOptionsTypeNone);
+    }
+
+    /* Event tap for MX Master 2S horizontal thumbwheel -> Volume Up/Down */
+    CFMachPortRef scroll_tap = CGEventTapCreate(
+        kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+        CGEventMaskBit(kCGEventScrollWheel), scroll_tap_cb, NULL);
+    CFRunLoopSourceRef tap_src = NULL;
+    if (scroll_tap) {
+        tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, scroll_tap, 0);
+        CFRunLoopAddSource(g_main_rl, tap_src, kCFRunLoopCommonModes);
+        CGEventTapEnable(scroll_tap, true);
+    } else {
+        fprintf(stderr, "warn: CGEventTapCreate failed (grant Accessibility permission for thumbwheel volume).\n");
+    }
+
+    CFRunLoopRun();
+
+    if (tap_src) {
+        CFRunLoopRemoveSource(g_main_rl, tap_src, kCFRunLoopCommonModes);
+        CFRelease(tap_src);
+    }
+    if (scroll_tap) CFRelease(scroll_tap);
+
+    daemon_close_endpoints();
+    if (mgr) {
+        IOHIDManagerUnscheduleFromRunLoop(mgr, g_main_rl, kCFRunLoopDefaultMode);
+        IOHIDManagerClose(mgr, kIOHIDOptionsTypeNone);
+        CFRelease(mgr);
+    }
+    if (g_pwr_root != IO_OBJECT_NULL) {
+        IODeregisterForSystemPower(&pwr_notifier);
+        IOServiceClose(g_pwr_root);
+        IONotificationPortDestroy(pwr_port);
+    }
+    printf("[daemon] Stopped.\n");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    bool show_features = false;
+    bool do_apply = false;
+    bool do_daemon = false;
+    const char *cfg_path = NULL;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--features") == 0 || strcmp(argv[i], "-f") == 0) {
+            show_features = true;
+        } else if (strcmp(argv[i], "--apply") == 0) {
+            do_apply = true;
+        } else if (strcmp(argv[i], "--daemon") == 0) {
+            do_daemon = true;
+        } else if ((strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--config") == 0) && i + 1 < argc) {
+            cfg_path = argv[++i];
+        } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            printf("Usage: %s [--list] [--features] [--apply] [--daemon] [-c config.ini]\n", argv[0]);
+            return 0;
+        }
+    }
+
+    if (do_daemon) return run_daemon(cfg_path);
+    if (do_apply) {
+        apply_once(cfg_path);
+        return 0;
+    }
+
+    hid_endpoint_t *eps[MAX_ENDPOINTS];
+    size_t n = hid_transport_open_all(eps, MAX_ENDPOINTS);
+    if (n == 0) {
+        printf("No Logitech HID++ endpoints found.\n");
+        return 1;
+    }
+
+    printf("Found %zu Logitech HID++ endpoint(s):\n", n);
+    for (size_t i = 0; i < n; i++) {
+        const hid_endpoint_info_t *info = hid_transport_info(eps[i]);
+        printf("Endpoint %zu: %s | PID=0x%04X | UP=0x%04X U=0x%04X | Transport=%s\n",
+               i, info->product_name, info->product_id,
+               info->usage_page, info->usage, info->transport_name);
+
+        if (info->kind == TRANSPORT_BOLT || info->kind == TRANSPORT_UNIFYING) {
+            for (uint8_t slot = 1; slot <= 6; slot++) {
+                probe_device(eps[i], slot, show_features);
+            }
+        } else {
+            probe_device(eps[i], HIDPP_DEV_DIRECT, show_features);
+        }
+        hid_transport_close(eps[i]);
+    }
+    return 0;
+}
