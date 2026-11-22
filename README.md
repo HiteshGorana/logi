@@ -1,33 +1,38 @@
 # logid-c
 
-A lightweight (~60 KB), zero-dependency **C11** macOS background daemon for **Logitech MX Master** mice and **MX Keys** keyboards. Built directly on macOS `IOKit`, `CoreFoundation`, `CoreGraphics`, and `ApplicationServices`.
+A lightweight (~144 KB), zero-dependency **C11** macOS background daemon and `btop`-style config UI that unifies:
+- **Logitech MX Master & MX Keys** hardware control over HID++ 2.0 (replaces `OpenLogi.app`)
+- **macOS Window Tiling & Drag-to-Edge Snap Areas** with translucent preview overlay (replaces `Rectangle Pro.app`)
+- **MacBook / Magic Trackpad Multitouch Gestures** via `MultitouchSupport.framework` (replaces `Multitouch.app`)
 
-## Supported Devices & Transports
-- **Devices**: Logitech MX Master series (2S, 3, 3S) and MX Keys series
-- **Transports**: Bluetooth Low Energy (`0xFF43`), USB, Logi Bolt (`0xC548`), and Unifying (`0xC52B`)
+Built directly on macOS system frameworks (`IOKit`, `CoreFoundation`, `CoreGraphics`, `ApplicationServices`, lazy-loaded `AppKit`).
 
 ## Features
 
-### MX Master Mice
-- **DPI (`0x2201`)**: Read and configure sensor DPI
-- **SmartShift (`0x2110` / `0x2111`)**: Ratchet / Free-spin mode, auto-disengage threshold, and torque (MX Master 3S)
-- **Mouse-Only Scroll Reversal (`0x2121`)**: Reverses the mouse scroll wheel in hardware while keeping your MacBook trackpad's system scroll direction untouched
-- **Thumb Wheel → Volume Up/Down**: Maps horizontal thumbwheel scrolling to macOS Volume Up/Down with native volume HUD (supports both `0x2150` on MX Master 3/3S and discrete horizontal scroll interception on MX Master 2S without affecting trackpad scrolling)
-- **Button Diversion & Gestures (`0x1B04`)**:
-  - **Gesture Button (`0x00C3`)**: Click + 4-way swipe gestures (`up`, `down`, `left`, `right`)
-  - **Mode Shift (`0x00C4`)**, **Back (`0x0053`)**, **Forward (`0x0056`)**, **Middle (`0x0052`)**
-  - **Looping Desktop Switcher (`space_next_loop`)**: Cycles macOS desktops in a continuous loop (`Desktop 1 → 2 → ... → 1`)
+### 1. Logitech MX Master & MX Keys (HID++ 2.0)
+- **Transports**: Bluetooth Low Energy (`0xFF43`), USB, Logi Bolt (`0xC548`), Unifying (`0xC52B`)
+- **MX Master**: DPI (`0x2201`), SmartShift / SmartShift Enhanced (`0x2110` / `0x2111`), mouse-only hardware scroll reversal (`0x2121`, trackpad untouched), Thumb Wheel → macOS Volume Up/Down (`0x2150` + `CGEventTap`), ReprogControlsV4 (`0x1B04`) button diversion & RawXY thumb-button swipe gestures, `space_next_loop` desktop cycling
+- **MX Keys**: Fn-Lock (`0x40A3` / `0x40A2` / `0x40A0`), Backlight (`0x1982` / `0x1983`), OS Layout (`0x4531`), Disable Keys (`0x4521`)
+- **Lifecycle**: Hotplug & sleep/wake auto-reapply, clean button un-divert on exit
 
-### MX Keys Keyboards
-- **Fn-Lock (`0x40A3` / `0x40A2` / `0x40A0`)**: Toggle between standard F1–F12 and media keys
-- **Backlight (`0x1982` / `0x1983`)**: Enable/disable and set brightness level (`0..7`)
-- **OS Layout (`0x4531`)**: Switch host platform layout (macOS / Windows / Linux)
-- **Disable Keys (`0x4521`)**: Bitmask to disable Caps Lock, Num Lock, Scroll Lock, Insert, or Win/Start
+### 2. Window-Tiling Manager & Snap Areas
+- **95+ Tiling Actions** via `AXUIElement` (with `AXEnhancedUserInterface` workaround for Chrome/Electron/VS Code, 2-pass `Size → Position → Size`, and `BestEffort` screen-bounds clamping):
+  - **Maximize**: `maximize` (`⌃⌥↩`), `almost_maximize`, `maximize_height` (`⌃⌥⇧↑`)
+  - **Halves**: `left` (`⌃⌥←`), `right` (`⌃⌥→`), `center`, `top` (`⌃⌥↑`), `bottom` (`⌃⌥↓`)
+  - **Corners**: `top_left` (`⌃⌥U`), `top_right` (`⌃⌥I`), `bottom_left` (`⌃⌥J`), `bottom_right` (`⌃⌥K`)
+  - **Thirds, Fourths, Fifths, Sixths, Eighths, Ninths, Fill**: `first_third` (`⌃⌥D`) + full grid layouts
+  - **Display & Space**: `next_display`, `prev_display`, `next_display_centered` (`⌃⌥⌘→`), `prev_display_centered` (`⌃⌥⌘←`), `next_space`, `prev_space`
+  - **Snap, Size, Other, Multi-Window**: `larger` (`⌃⌥=`), `smaller` (`⌃⌥-`), `move_to_center` (`⌃⌥C`), `restore` (`⌃⌥⌫`), `last`, `left_and_right`, `corner_tiles`, `thirds_tiles`, `cascade_app`, etc.
+- **Drag-to-Edge Snap Areas**: Drag any window to a screen edge or corner to see a translucent Apple-blue preview rectangle and release to snap.
 
-### Background Daemon
-- **Hotplug & Sleep/Wake**: Automatically re-applies hardware settings and re-arms button/gesture diversions when devices reconnect or macOS wakes from sleep
-- **`launchd` Integration**: Runs silently at login via `com.logid-c.agent.plist`
-- **Code Signing**: Automatically signs `build/logid` with the local `Logid-C Dev` certificate (`com.logid-c.agent`) so macOS Accessibility & Input Monitoring permissions persist across rebuilds
+### 3. Trackpad Multitouch Gestures
+- **48 Gestures** (One, Two, Three, and Four Touch):
+  - Corner taps & clicks (`tap_1_*`, `click_1_*`)
+  - 2-finger left-edge swipe (`swipe_2_left_edge`) & TipTaps (`rest_1_tap_1_*`, `rest_2_tap_1_*`, `rest_3_tap_1_*`)
+  - 3-finger & 4-finger clicks (`click_3` defaults to `middle_click`, `click_4`), taps (`tap_3`, `tap_4`), swipes (`swipe_3_*`, `swipe_4_*`), and rest-keep-1 slides (`rest_3_keep_1*`, `rest_4_keep_1*`)
+
+### 4. Interactive `btop`-Style TUI (`--ui`)
+- Multi-pane terminal UI with live battery/DPI meters, **6 tabs** (`1 Mouse`, `2 Gestures`, `3 Buttons`, `4 Keyboard`, `5 Tiling`, `6 Trackpad`), contextual Inspector, and `btop-dark` / `btop-light` themes (`t` to toggle).
 
 ## Quick Start
 
@@ -35,67 +40,30 @@ A lightweight (~60 KB), zero-dependency **C11** macOS background daemon for **Lo
 ```bash
 make
 ```
-All object files and the compiled binary are placed in `build/logid`.
+Compiles into `build/logid` (`-Os`, `-Wl,-dead_strip`, `strip -x`, auto-signed with `Logid-C Dev`).
 
-### Probe Connected Devices
+### Usage
 ```bash
-./build/logid --list        # Show connected devices, battery, DPI, SmartShift, wheel state
-./build/logid --features    # Also dump the full HID++ 2.0 feature table
-```
-
-### Run Interactively
-```bash
-./build/logid --daemon -c config.ini.example
+./build/logid --list                                # Devices, battery, DPI, SmartShift, wheel state
+./build/logid --features                            # + full HID++ 2.0 feature table
+./build/logid --ui [-c config.ini.example]          # Launch btop-style config UI
+./build/logid --tile left                           # One-shot window tiling action
+./build/logid --apply  -c config.ini.example        # One-shot hardware apply
+./build/logid --daemon -c config.ini.example        # Foreground daemon (Ctrl+C to stop)
 ```
 
 ### Install as a Background Service (`launchd`)
 ```bash
-make install
+make install      # Installs /usr/local/bin/logid, ~/.config/logid-c/config.ini, and LaunchAgent
+make uninstall    # Unloads LaunchAgent and removes /usr/local/bin/logid
 ```
-This installs `/usr/local/bin/logid`, creates `~/.config/logid-c/config.ini` (if not already present), and loads `~/Library/LaunchAgents/com.logid-c.agent.plist`.
-
-To stop and remove the background service:
-```bash
-make uninstall
-```
+Logs are written to `/tmp/logid-c.log` and `/tmp/logid-c.err` with timestamps (`HH:MM:SS INFO [subsys] ...`).
 
 ## Configuration (`~/.config/logid-c/config.ini`)
+See [config.ini.example](config.ini.example) for a complete template covering `[mx_master]`, `[mx_keys]`, `[gestures]`, `[buttons]`, `[tiling]`, and `[trackpad]`.
 
-See [config.ini.example](config.ini.example) for a full template:
-
-```ini
-[mx_master]
-dpi = 1600
-smartshift_mode = ratchet       # ratchet | freespin
-smartshift_threshold = 30       # 1..254 (255 = off)
-smartshift_torque = 50          # 0..100 (MX Master 3S)
-hires = false                   # false = native macOS wheel
-invert_scroll = true            # reverses mouse wheel only; trackpad keeps system direction
-invert_thumbwheel = false
-thumbwheel_mode = volume        # horizontal | volume
-
-[mx_keys]
-fn_lock = true
-backlight = true
-backlight_level = 3
-
-[gestures]
-threshold = 50
-click = space_next_loop
-up = mission_control
-down = app_expose
-left = space_right
-right = space_left
-
-[buttons]
-mode_shift = mission_control
-back = browser_back
-forward = browser_forward
-middle = none
-```
-
-### Available Actions
-`mission_control`, `app_expose`, `space_left`, `space_right`, `space_next_loop`, `browser_back`, `browser_forward`, `copy`, `paste`, `smartshift_toggle`, `volume_up`, `volume_down`, `volume_mute`, `media_play`, `media_next`, `media_prev`, `none`
+### Available Actions (Buttons, Mouse Gestures & Trackpad)
+`mission_control`, `app_expose`, `space_left`, `space_right`, `space_next_loop`, `browser_back`, `browser_forward`, `copy`, `paste`, `smartshift_toggle`, `volume_up`, `volume_down`, `volume_mute`, `media_play`, `media_next`, `media_prev`, `middle_click`, `none`
 
 ## macOS Permissions
-Grant **Accessibility** and **Input Monitoring** (System Settings → Privacy & Security) to `/usr/local/bin/logid` (or `build/logid` when running locally).
+Grant **Accessibility** and **Input Monitoring** (System Settings → Privacy & Security) to `/usr/local/bin/logid` (or `build/logid` when running locally). Because `make` signs every build with the local `Logid-C Dev` certificate (`com.logid-c.agent`), TCC grants persist across rebuilds.
