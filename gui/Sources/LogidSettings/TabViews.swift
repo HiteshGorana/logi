@@ -14,17 +14,41 @@ struct ActionPicker: View {
     }
 }
 
+struct KeycapBadge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .stroke(Color.secondary.opacity(0.25), lineWidth: 0.75)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+    }
+}
+
 // MARK: - 1. Mouse Tab
 struct MouseTabView: View {
     @ObservedObject var store: ConfigStore
+    private let dpiPresets: [Double] = [800, 1200, 1600, 2400, 4000]
 
     var body: some View {
         Form {
             Section("Connected Device") {
-                HStack {
-                    Image(systemName: "computermouse.fill")
-                        .font(.title2)
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.12))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "computermouse.fill")
+                            .font(.system(size: 17))
+                            .foregroundStyle(Color.accentColor)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(store.live.name)
                             .font(.headline)
@@ -44,16 +68,33 @@ struct MouseTabView: View {
             }
 
             Section("Tracking & SmartShift") {
-                HStack {
-                    Text("Pointer Speed (DPI)")
-                    Spacer()
-                    Slider(value: $store.config.dpi, in: 200...8000, step: 100)
-                        .frame(width: 210)
-                    Text("\(Int(store.config.dpi))")
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Pointer Speed (DPI)")
+                        Spacer()
+                        Slider(value: $store.config.dpi, in: 200...8000, step: 100)
+                            .frame(width: 220)
+                        Text("\(Int(store.config.dpi))")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                    HStack(spacing: 6) {
+                        Text("Presets")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        ForEach(dpiPresets, id: \.self) { preset in
+                            Button("\(Int(preset))") {
+                                store.config.dpi = preset
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .tint(Int(store.config.dpi) == Int(preset) ? .accentColor : nil)
+                        }
+                    }
                 }
+
                 Picker("SmartShift Mode", selection: $store.config.smartshiftMode) {
                     Text("Ratchet").tag("ratchet")
                     Text("Free-Spin").tag("freespin")
@@ -65,12 +106,14 @@ struct MouseTabView: View {
                     Text("Auto-Disengage Threshold")
                     Spacer()
                     Slider(value: $store.config.smartshiftThreshold, in: 1...255, step: 5)
-                        .frame(width: 210)
+                        .frame(width: 220)
                     Text(Int(store.config.smartshiftThreshold) == 255 ? "Off" : "\(Int(store.config.smartshiftThreshold))")
                         .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .frame(width: 44, alignment: .trailing)
                 }
+                .disabled(store.config.smartshiftMode == "freespin")
+                .opacity(store.config.smartshiftMode == "freespin" ? 0.5 : 1.0)
             }
 
             Section("Scroll & Thumb Wheel") {
@@ -94,7 +137,7 @@ struct GesturesTabView: View {
     var body: some View {
         Form {
             Section("Thumb Gesture Pad — Spatial Mapping") {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     // Top (Up)
                     VStack(spacing: 4) {
                         Label("Swipe Up", systemImage: "arrow.up")
@@ -102,18 +145,18 @@ struct GesturesTabView: View {
                             .foregroundStyle(.secondary)
                         ActionPicker(title: "", selection: $store.config.gestureUp)
                             .labelsHidden()
-                            .frame(width: 170)
+                            .frame(width: 175)
                     }
 
                     // Middle Row: Left — [Visual Pad] — Right
-                    HStack(spacing: 16) {
-                        VStack(spacing: 4) {
+                    HStack(spacing: 14) {
+                        VStack(alignment: .trailing, spacing: 4) {
                             Label("Swipe Left", systemImage: "arrow.left")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             ActionPicker(title: "", selection: $store.config.gestureLeft)
                                 .labelsHidden()
-                                .frame(width: 155)
+                                .frame(width: 160)
                         }
 
                         ZStack {
@@ -121,26 +164,26 @@ struct GesturesTabView: View {
                                 .fill(Color(nsColor: .controlBackgroundColor))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+                                        .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
                                 )
-                            VStack(spacing: 4) {
-                                Image(systemName: "hand.point.up.left.fill")
-                                    .font(.title2)
-                                    .foregroundStyle(.tint)
-                                Text("Hold & Drag")
-                                    .font(.caption2)
+                            VStack(spacing: 3) {
+                                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(Color.accentColor)
+                                Text("Thumb Pad")
+                                    .font(.caption2.weight(.medium))
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        .frame(width: 112, height: 76)
+                        .frame(width: 108, height: 74)
 
-                        VStack(spacing: 4) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Label("Swipe Right", systemImage: "arrow.right")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             ActionPicker(title: "", selection: $store.config.gestureRight)
                                 .labelsHidden()
-                                .frame(width: 155)
+                                .frame(width: 160)
                         }
                     }
 
@@ -148,7 +191,7 @@ struct GesturesTabView: View {
                     VStack(spacing: 4) {
                         ActionPicker(title: "", selection: $store.config.gestureDown)
                             .labelsHidden()
-                            .frame(width: 170)
+                            .frame(width: 175)
                         Label("Swipe Down", systemImage: "arrow.down")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -164,7 +207,7 @@ struct GesturesTabView: View {
                     Text("Swipe Threshold")
                     Spacer()
                     Slider(value: $store.config.gestureThreshold, in: 10...200, step: 10)
-                        .frame(width: 210)
+                        .frame(width: 220)
                     Text("\(Int(store.config.gestureThreshold)) px")
                         .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -183,24 +226,24 @@ struct ButtonsTabView: View {
     var body: some View {
         Form {
             Section("MX Master Button Mapping") {
-                HStack(alignment: .center, spacing: 20) {
+                HStack(alignment: .center, spacing: 18) {
                     // Left Side Thumb Buttons
-                    VStack(alignment: .trailing, spacing: 16) {
+                    VStack(alignment: .trailing, spacing: 18) {
                         VStack(alignment: .trailing, spacing: 4) {
-                            Text("Forward Button")
+                            Label("Forward Button", systemImage: "arrow.right.circle")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             ActionPicker(title: "", selection: $store.config.btnForward)
                                 .labelsHidden()
-                                .frame(width: 165)
+                                .frame(width: 170)
                         }
                         VStack(alignment: .trailing, spacing: 4) {
-                            Text("Back Button")
+                            Label("Back Button", systemImage: "arrow.left.circle")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             ActionPicker(title: "", selection: $store.config.btnBack)
                                 .labelsHidden()
-                                .frame(width: 165)
+                                .frame(width: 170)
                         }
                     }
 
@@ -210,14 +253,27 @@ struct ButtonsTabView: View {
                             .fill(Color(nsColor: .controlBackgroundColor))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 42, style: .continuous)
-                                    .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+                                    .stroke(Color.secondary.opacity(0.32), lineWidth: 1)
                             )
+
+                        // Left-side thumb button indicators
+                        VStack(spacing: 6) {
+                            Capsule()
+                                .fill(Color.accentColor.opacity(0.65))
+                                .frame(width: 4, height: 18)
+                            Capsule()
+                                .fill(Color.accentColor.opacity(0.45))
+                                .frame(width: 4, height: 18)
+                        }
+                        .offset(x: -46, y: -6)
+
+                        // Top wheel + Mode Shift button
                         VStack(spacing: 8) {
                             Capsule()
-                                .fill(Color.accentColor.opacity(0.7))
+                                .fill(Color.accentColor.opacity(0.8))
                                 .frame(width: 12, height: 28)
                             Circle()
-                                .fill(Color.secondary.opacity(0.45))
+                                .fill(Color.accentColor.opacity(0.55))
                                 .frame(width: 10, height: 10)
                             Spacer()
                             Text("MX")
@@ -227,30 +283,30 @@ struct ButtonsTabView: View {
                         }
                         .padding(.top, 18)
                     }
-                    .frame(width: 96, height: 148)
+                    .frame(width: 96, height: 152)
 
                     // Right Side: Top Wheel & Mode Shift
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 18) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Middle Click (Wheel)")
+                            Label("Middle Click (Wheel)", systemImage: "computermouse")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             ActionPicker(title: "", selection: $store.config.btnMiddle)
                                 .labelsHidden()
-                                .frame(width: 165)
+                                .frame(width: 170)
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Mode Shift Button")
+                            Label("Mode Shift Button", systemImage: "dial.low")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             ActionPicker(title: "", selection: $store.config.btnModeShift)
                                 .labelsHidden()
-                                .frame(width: 165)
+                                .frame(width: 170)
                         }
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+                .padding(.vertical, 10)
             }
         }
         .formStyle(.grouped)
@@ -269,6 +325,7 @@ struct KeyboardTabView: View {
                 Stepper("Backlight Brightness: \(store.config.backlightLevel) / 7",
                         value: $store.config.backlightLevel, in: 0...7)
                     .disabled(!store.config.backlight)
+                    .opacity(store.config.backlight ? 1.0 : 0.5)
                 Picker("Host OS Layout", selection: $store.config.osLayout) {
                     Text("macOS (0)").tag(0)
                     Text("Windows / Linux (1)").tag(1)
@@ -279,13 +336,14 @@ struct KeyboardTabView: View {
     }
 }
 
-// MARK: - 5. Tiling Tab (Snap Areas Visual + Shortcuts)
+// MARK: - 5. Tiling Tab (Interactive Snap Areas Preview + Shortcuts)
 struct TilingTabView: View {
     @ObservedObject var store: ConfigStore
+    @State private var hoveredZone: String? = nil
 
     var body: some View {
         Form {
-            Section("Window Tiling & Drag-to-Edge Snap Areas") {
+            Section("Window Tiling & Snap Areas") {
                 Toggle("Enable Window Tiling Shortcuts", isOn: $store.config.tilingEnabled)
                 Toggle("Enable Drag-to-Edge Snap Areas", isOn: $store.config.tilingSnapAreas)
                 Stepper("Window & Edge Gap: \(store.config.tilingGap) px",
@@ -293,7 +351,7 @@ struct TilingTabView: View {
             }
 
             Section("Snap Zones Preview") {
-                HStack(spacing: 14) {
+                HStack(spacing: 16) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color(nsColor: .controlBackgroundColor))
@@ -303,40 +361,66 @@ struct TilingTabView: View {
                             )
                         VStack(spacing: 3) {
                             HStack(spacing: 3) {
-                                snapBox("TL"); snapBox("Max"); snapBox("TR")
+                                snapBox("TL", "Top-Left Quarter (⌃⌥U)")
+                                snapBox("Max", "Maximize (⌃⌥↩)")
+                                snapBox("TR", "Top-Right Quarter (⌃⌥I)")
                             }
                             HStack(spacing: 3) {
-                                snapBox("Left"); Spacer().frame(maxWidth: .infinity); snapBox("Right")
+                                snapBox("Left", "Left Half (⌃⌥←)")
+                                Spacer().frame(maxWidth: .infinity)
+                                snapBox("Right", "Right Half (⌃⌥→)")
                             }
                             HStack(spacing: 3) {
-                                snapBox("BL"); snapBox("Bot"); snapBox("BR")
+                                snapBox("BL", "Bottom-Left Quarter (⌃⌥J)")
+                                snapBox("Bot", "Bottom Half (⌃⌥↓)")
+                                snapBox("BR", "Bottom-Right Quarter (⌃⌥K)")
                             }
                         }
                         .padding(6)
                     }
-                    .frame(width: 210, height: 112)
+                    .frame(width: 220, height: 116)
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Drag any window to an edge or corner")
+                        Text(hoveredZone ?? "Drag any window to an edge or corner")
                             .font(.subheadline.weight(.medium))
-                        Text("A translucent blue preview appears before release. Works alongside keyboard shortcuts (⌃⌥←, ⌃⌥→, ⌃⌥↩).")
+                            .foregroundStyle(hoveredZone != nil ? Color.accentColor : Color.primary)
+                        Text("Hover a zone to inspect it. A translucent Apple-blue preview appears before release.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
             }
+
+            Section("Default Shortcuts") {
+                shortcutRow("Maximize", "⌃⌥↩")
+                shortcutRow("Left / Right Half", "⌃⌥← / ⌃⌥→")
+                shortcutRow("Top / Bottom Half", "⌃⌥↑ / ⌃⌥↓")
+                shortcutRow("Center / Restore", "⌃⌥C / ⌃⌥⌫")
+            }
         }
         .formStyle(.grouped)
     }
 
-    private func snapBox(_ label: String) -> some View {
-        Text(label)
-            .font(.system(size: 9, weight: .medium))
-            .foregroundStyle(Color.accentColor)
+    private func snapBox(_ label: String, _ desc: String) -> some View {
+        let isHot = hoveredZone == desc
+        return Text(label)
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(isHot ? .white : Color.accentColor)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.accentColor.opacity(0.14))
+            .background(isHot ? Color.accentColor : Color.accentColor.opacity(0.14))
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .onHover { hovering in
+                hoveredZone = hovering ? desc : (hoveredZone == desc ? nil : hoveredZone)
+            }
+    }
+
+    private func shortcutRow(_ title: String, _ keys: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            KeycapBadge(text: keys)
+        }
     }
 }
 
@@ -377,7 +461,7 @@ struct TrackpadTabView: View {
     }
 }
 
-// MARK: - 7. BSP Auto-Tiling & Daemon Tab
+// MARK: - 7. BSP Auto-Tiling & Daemon Tab (Dynamic Layout Preview)
 struct BSPTabView: View {
     @ObservedObject var store: ConfigStore
 
@@ -385,19 +469,28 @@ struct BSPTabView: View {
         Form {
             Section("Automatic Tiling (yabai + skhd Style)") {
                 Toggle("Enable Automatic BSP / Stack Tiling", isOn: $store.config.bspEnabled)
-                Picker("Active Layout", selection: $store.config.bspLayout) {
-                    Text("BSP Tree").tag("bsp")
-                    Text("Stack").tag("stack")
-                    Text("Float (Manual)").tag("float")
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 360)
 
-                Picker("Focus Follows Mouse", selection: $store.config.bspFFM) {
-                    Text("Off").tag("off")
-                    Text("Autofocus").tag("autofocus")
-                    Text("Autoraise").tag("autoraise")
+                HStack(spacing: 16) {
+                    layoutPreview
+                        .frame(width: 120, height: 74)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("Layout", selection: $store.config.bspLayout) {
+                            Text("BSP").tag("bsp")
+                            Text("Stack").tag("stack")
+                            Text("Float").tag("float")
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+
+                        Picker("Focus Follows Mouse", selection: $store.config.bspFFM) {
+                            Text("Off").tag("off")
+                            Text("Autofocus").tag("autofocus")
+                            Text("Autoraise").tag("autoraise")
+                        }
+                    }
                 }
+                .padding(.vertical, 2)
             }
 
             Section("Geometry & Padding") {
@@ -407,7 +500,7 @@ struct BSPTabView: View {
                     Text("Default Split Ratio")
                     Spacer()
                     Slider(value: $store.config.bspSplitRatio, in: 0.15...0.85, step: 0.05)
-                        .frame(width: 200)
+                        .frame(width: 210)
                     Text(String(format: "%.2f", store.config.bspSplitRatio))
                         .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -424,10 +517,67 @@ struct BSPTabView: View {
                 TextField("Auto-Float Apps", text: $store.config.bspFloatApps)
             }
 
-            Section("Menu Bar") {
+            Section("Menu Bar & Hotkeys") {
                 Toggle("Show Battery & BSP Layout in macOS Menu Bar", isOn: $store.config.menubarEnabled)
+                HStack {
+                    Text("Focus / Swap")
+                    Spacer()
+                    KeycapBadge(text: "⌥ H J K L")
+                    KeycapBadge(text: "⌥⇧ H J K L")
+                }
+                HStack {
+                    Text("Rotate / Float / Layout")
+                    Spacer()
+                    KeycapBadge(text: "⌥R")
+                    KeycapBadge(text: "⌥T")
+                    KeycapBadge(text: "⌥M")
+                }
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var layoutPreview: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+                )
+
+            if store.config.bspLayout == "bsp" {
+                HStack(spacing: 3) {
+                    tileRect(0.28)
+                    VStack(spacing: 3) {
+                        tileRect(0.20)
+                        tileRect(0.14)
+                    }
+                }
+                .padding(5)
+            } else if store.config.bspLayout == "stack" {
+                ZStack {
+                    tileRect(0.12).offset(x: -4, y: -4)
+                    tileRect(0.20)
+                    tileRect(0.30).offset(x: 4, y: 4)
+                }
+                .padding(10)
+            } else {
+                ZStack {
+                    tileRect(0.18).frame(width: 56, height: 36).offset(x: -16, y: -8)
+                    tileRect(0.28).frame(width: 56, height: 36).offset(x: 16, y: 8)
+                }
+            }
+        }
+    }
+
+    private func tileRect(_ opacity: Double) -> some View {
+        RoundedRectangle(cornerRadius: 3, style: .continuous)
+            .fill(Color.accentColor.opacity(opacity))
+            .overlay(
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .stroke(Color.accentColor.opacity(0.45), lineWidth: 0.75)
+            )
     }
 }

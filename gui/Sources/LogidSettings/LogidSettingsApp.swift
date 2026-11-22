@@ -1,16 +1,28 @@
 import AppKit
 import SwiftUI
 
-enum SettingsTab: String, CaseIterable, Identifiable {
-    case mouse = "Mouse"
-    case gestures = "Gestures"
-    case buttons = "Buttons"
-    case keyboard = "Keyboard"
-    case tiling = "Tiling"
-    case trackpad = "Trackpad"
-    case bsp = "BSP"
+enum SettingsTab: Int, CaseIterable, Identifiable {
+    case mouse = 1
+    case gestures = 2
+    case buttons = 3
+    case keyboard = 4
+    case tiling = 5
+    case trackpad = 6
+    case bsp = 7
 
-    var id: String { rawValue }
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .mouse:    return "Mouse"
+        case .gestures: return "Gestures"
+        case .buttons:  return "Buttons"
+        case .keyboard: return "Keyboard"
+        case .tiling:   return "Tiling"
+        case .trackpad: return "Trackpad"
+        case .bsp:      return "BSP"
+        }
+    }
 
     var symbol: String {
         switch self {
@@ -28,34 +40,50 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 struct PreferencesRootView: View {
     @StateObject private var store = ConfigStore()
     @State private var selectedTab: SettingsTab = .mouse
+    @State private var hoveredTab: SettingsTab? = nil
 
     var body: some View {
         VStack(spacing: 0) {
-            // Centered macOS Preferences Top Toolbar Tab Bar
-            HStack(spacing: 6) {
+            // Centered macOS Preferences Top Toolbar Tab Bar (Sonoma / Sequoia style)
+            HStack(spacing: 4) {
                 ForEach(SettingsTab.allCases) { tab in
+                    let isSelected = selectedTab == tab
+                    let isHovered = hoveredTab == tab
                     Button {
-                        selectedTab = tab
+                        withAnimation(.easeInOut(duration: 0.12)) {
+                            selectedTab = tab
+                        }
                     } label: {
                         VStack(spacing: 3) {
                             Image(systemName: tab.symbol)
                                 .font(.system(size: 18, weight: .regular))
+                                .symbolRenderingMode(.hierarchical)
                                 .frame(height: 22)
-                            Text(tab.rawValue)
-                                .font(.system(size: 11, weight: selectedTab == tab ? .semibold : .regular))
+                            Text(tab.title)
+                                .font(.system(size: 11, weight: isSelected ? .medium : .regular))
                         }
-                        .frame(width: 72, height: 46)
-                        .foregroundStyle(selectedTab == tab ? Color.accentColor : Color.primary.opacity(0.8))
+                        .frame(width: 74, height: 48)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary.opacity(0.82))
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(selectedTab == tab ? Color.primary.opacity(0.08) : Color.clear)
+                                .fill(
+                                    isSelected
+                                        ? Color.primary.opacity(0.09)
+                                        : (isHovered ? Color.primary.opacity(0.04) : Color.clear)
+                                )
                         )
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(tab.rawValue)")), modifiers: .command)
+                    .help("\(tab.title) (⌘\(tab.rawValue))")
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
             .frame(maxWidth: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
 
@@ -79,18 +107,29 @@ struct PreferencesRootView: View {
 
             // Compact Native Footer Bar
             HStack(spacing: 10) {
-                Circle()
-                    .fill(store.live.daemonRunning ? Color.green : Color.secondary.opacity(0.4))
-                    .frame(width: 8, height: 8)
-                Text(store.live.daemonRunning ? "Daemon Running" : "Daemon Stopped")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(store.live.daemonRunning ? Color.green : Color.secondary.opacity(0.45))
+                        .frame(width: 7, height: 7)
+                    Text(store.live.daemonRunning ? "Daemon Active" : "Daemon Stopped")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if let bat = store.live.battery {
+                    Divider().frame(height: 12)
+                    Label("\(bat)%", systemImage: store.live.charging ? "battery.100.bolt" : "battery.75")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(bat <= 20 ? .red : .secondary)
+                }
 
                 if !store.statusMessage.isEmpty {
-                    Text("· \(store.statusMessage)")
+                    Divider().frame(height: 12)
+                    Text(store.statusMessage)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .transition(.opacity)
                 }
 
                 Spacer()
@@ -98,12 +137,13 @@ struct PreferencesRootView: View {
                 Button("Reload") {
                     store.load()
                     store.refreshLive()
-                    store.statusMessage = "Reloaded from disk"
+                    withAnimation { store.statusMessage = "Reloaded" }
                 }
+                .keyboardShortcut("r", modifiers: .command)
                 .controlSize(.regular)
 
                 Button("Save & Apply") {
-                    store.saveAndReload()
+                    withAnimation { store.saveAndReload() }
                 }
                 .keyboardShortcut("s", modifiers: .command)
                 .buttonStyle(.borderedProminent)
@@ -113,7 +153,7 @@ struct PreferencesRootView: View {
             .padding(.vertical, 10)
             .background(Color(nsColor: .windowBackgroundColor))
         }
-        .frame(width: 660, height: 540)
+        .frame(width: 680, height: 560)
     }
 }
 
@@ -125,7 +165,7 @@ struct LogidSettingsApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Logid-C Settings") {
+        Window("Logid-C Settings", id: "settings") {
             PreferencesRootView()
         }
         .windowResizability(.contentSize)
