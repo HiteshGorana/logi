@@ -5,6 +5,7 @@
 #include "mx_master.h"
 #include "reprog.h"
 #include "tile.h"
+#include "trackpad.h"
 #include "tui.h"
 
 #include <ApplicationServices/ApplicationServices.h>
@@ -57,7 +58,17 @@ static bool g_invert_mouse_scroll = false;
 static bool g_tiling_enabled = false;
 static int g_tiling_gap = 0;
 static tile_shortcut_t g_tile_shortcuts[TILE_COUNT];
+static bool g_trackpad_enabled = false;
+static int g_trackpad_count = 0;
 static time_t g_last_reload = 0;
+
+static void on_trackpad_gesture(void *ctx, trackpad_gesture_t g, action_kind_t act) {
+    (void)ctx;
+    const trackpad_meta_t *m = trackpad_get_meta(g);
+    printf("[trackpad] %s -> %s\n", m ? m->name : "?", action_name(act));
+    fflush(stdout);
+    inject_action(act);
+}
 
 static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
                                 CGEventRef event, void *refcon) {
@@ -67,6 +78,12 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
         if (g_scroll_tap) {
             fprintf(stderr, "[daemon] Event tap disabled by macOS; re-enabling.\n");
             CGEventTapEnable(g_scroll_tap, true);
+        }
+        return event;
+    }
+    if (type == kCGEventLeftMouseDown && g_trackpad_enabled) {
+        if (trackpad_handle_left_click()) {
+            return NULL; /* swallow native left click when 3/4-finger or corner click matched */
         }
         return event;
     }
@@ -255,6 +272,13 @@ static void daemon_reload(const char *cfg_path) {
     g_tiling_enabled = cfg.tiling_enabled;
     g_tiling_gap = cfg.tiling_gap;
     memcpy(g_tile_shortcuts, cfg.tile_shortcuts, sizeof(g_tile_shortcuts));
+    g_trackpad_enabled = cfg.trackpad_enabled;
+    if (g_trackpad_enabled) {
+        g_trackpad_count = trackpad_start(cfg.trackpad_gestures, on_trackpad_gesture, NULL);
+    } else {
+        trackpad_stop();
+        g_trackpad_count = 0;
+    }
 
     g_ep_count = hid_transport_open_all(g_eps, MAX_ENDPOINTS);
     for (size_t i = 0; i < g_ep_count; i++) {
@@ -440,10 +464,12 @@ static int run_daemon(const char *cfg_path) {
         IOHIDManagerOpen(mgr, kIOHIDOptionsTypeNone);
     }
 
-    /* Event tap for MX Master 2S thumbwheel volume + global window-tiling hotkeys */
+    /* Event tap for MX Master 2S thumbwheel volume + tiling hotkeys + trackpad click gestures */
     g_scroll_tap = CGEventTapCreate(
         kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
-        CGEventMaskBit(kCGEventScrollWheel) | CGEventMaskBit(kCGEventKeyDown),
+        CGEventMaskBit(kCGEventScrollWheel) |
+        CGEventMaskBit(kCGEventKeyDown) |
+        CGEventMaskBit(kCGEventLeftMouseDown),
         scroll_tap_cb, NULL);
     CFRunLoopSourceRef tap_src = NULL;
     if (g_scroll_tap) {
@@ -454,11 +480,13 @@ static int run_daemon(const char *cfg_path) {
         fprintf(stderr, "warn: CGEventTapCreate failed (grant Accessibility permission for thumbwheel/tiling).\n");
     }
 
-    printf("[daemon] Ready (%zu Logitech endpoint(s), tiling: %s). Press Ctrl+C to stop.\n",
-           g_ep_count, (g_tiling_enabled && g_scroll_tap) ? "enabled" : "off");
+    printf("[daemon] Ready (%zu Logitech endpoint(s), %d trackpad(s), tiling: %s). Press Ctrl+C to stop.\n",
+           g_ep_count, g_trackpad_count, (g_tiling_enabled && g_scroll_tap) ? "enabled" : "off");
     fflush(stdout);
 
     CFRunLoopRun();
+
+    trackpad_stop();
 
     if (g_reload_timer) {
         CFRunLoopTimerInvalidate(g_reload_timer);

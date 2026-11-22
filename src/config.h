@@ -3,6 +3,7 @@
 
 #include "inject.h"
 #include "tile.h"
+#include "trackpad.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -57,6 +58,10 @@ typedef struct {
     bool tiling_enabled;
     int tiling_gap;
     tile_shortcut_t tile_shortcuts[TILE_COUNT];
+
+    /* [trackpad] */
+    bool trackpad_enabled;
+    action_kind_t trackpad_gestures[TP_COUNT];
 } logid_config_t;
 
 /* Initialize config with defaults (nothing forced until parsed). */

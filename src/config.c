@@ -14,6 +14,8 @@ void config_init(logid_config_t *cfg) {
     cfg->tiling_enabled = true;
     cfg->tiling_gap = 0;
     tile_init_default_shortcuts(cfg->tile_shortcuts);
+    cfg->trackpad_enabled = true;
+    cfg->trackpad_gestures[TP_CLICK_3] = ACTION_MIDDLE_CLICK;
 }
 
 static char *trim(char *s) {
@@ -140,6 +142,15 @@ bool config_load(logid_config_t *cfg, const char *path) {
                     tile_parse_shortcut(val, &cfg->tile_shortcuts[act]);
                 }
             }
+        } else if (strcasecmp(section, "trackpad") == 0) {
+            if (strcasecmp(key, "enabled") == 0) {
+                cfg->trackpad_enabled = parse_bool(val);
+            } else {
+                trackpad_gesture_t g = trackpad_parse_gesture(key);
+                if (g != TP_NONE) {
+                    cfg->trackpad_gestures[g] = action_parse(val);
+                }
+            }
         }
     }
 
@@ -211,6 +222,14 @@ bool config_save(const logid_config_t *cfg, const char *path) {
             char sc[64];
             tile_format_shortcut(&cfg->tile_shortcuts[i], sc, sizeof(sc));
             if (m && m->name) fprintf(f, "%s = %s\n", m->name, sc);
+        }
+    }
+    fprintf(f, "\n[trackpad]\n");
+    fprintf(f, "enabled = %s\n", cfg->trackpad_enabled ? "true" : "false");
+    for (int i = 1; i < TP_COUNT; i++) {
+        if (cfg->trackpad_gestures[i] != ACTION_NONE) {
+            const trackpad_meta_t *m = trackpad_get_meta((trackpad_gesture_t)i);
+            if (m && m->name) fprintf(f, "%s = %s\n", m->name, action_name(cfg->trackpad_gestures[i]));
         }
     }
 

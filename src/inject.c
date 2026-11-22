@@ -36,6 +36,7 @@ action_kind_t action_parse(const char *name) {
     if (strcasecmp(name, "media_play") == 0)       return ACTION_MEDIA_PLAY;
     if (strcasecmp(name, "media_next") == 0)       return ACTION_MEDIA_NEXT;
     if (strcasecmp(name, "media_prev") == 0)       return ACTION_MEDIA_PREV;
+    if (strcasecmp(name, "middle_click") == 0)     return ACTION_MIDDLE_CLICK;
     return ACTION_NONE;
 }
 
@@ -57,6 +58,7 @@ const char *action_name(action_kind_t action) {
         case ACTION_MEDIA_PLAY:        return "media_play";
         case ACTION_MEDIA_NEXT:        return "media_next";
         case ACTION_MEDIA_PREV:        return "media_prev";
+        case ACTION_MIDDLE_CLICK:      return "middle_click";
         case ACTION_NONE:
         default:                       return "none";
     }
@@ -212,6 +214,21 @@ void inject_action(action_kind_t action) {
         case ACTION_MEDIA_PREV:
             post_aux_key(NX_KEYTYPE_PREVIOUS);
             break;
+        case ACTION_MIDDLE_CLICK: {
+            CGEventRef cur = CGEventCreate(NULL);
+            CGPoint pt = cur ? CGEventGetLocation(cur) : CGPointZero;
+            if (cur) CFRelease(cur);
+            CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseDown, pt, kCGMouseButtonCenter);
+            CGEventRef up   = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseUp,   pt, kCGMouseButtonCenter);
+            if (down && up) {
+                CGEventPost(kCGHIDEventTap, down);
+                usleep(10000);
+                CGEventPost(kCGHIDEventTap, up);
+            }
+            if (down) CFRelease(down);
+            if (up) CFRelease(up);
+            break;
+        }
         case ACTION_SMARTSHIFT_TOGGLE:
         case ACTION_NONE:
         default:

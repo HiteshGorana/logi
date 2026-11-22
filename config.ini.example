@@ -54,3 +54,12 @@ larger = ctrl+opt+=
 smaller = ctrl+opt+-
 move_to_center = ctrl+opt+c
 restore = ctrl+opt+delete
+
+[trackpad]
+enabled = true
+click_3 = middle_click          # 3-finger trackpad click -> Middle Click
+tap_3 = mission_control
+# swipe_3_up = mission_control
+# swipe_3_down = app_expose
+# swipe_4_left = space_right
+# swipe_4_right = space_left

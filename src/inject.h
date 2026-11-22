@@ -21,6 +21,7 @@ typedef enum {
     ACTION_MEDIA_PLAY,
     ACTION_MEDIA_NEXT,
     ACTION_MEDIA_PREV,
+    ACTION_MIDDLE_CLICK,
     ACTION_COUNT,
 } action_kind_t;
 
