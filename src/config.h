@@ -3,6 +3,7 @@
 
 #include "inject.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
@@ -58,5 +59,11 @@ void config_init(logid_config_t *cfg);
 /* Load INI config from path (if NULL, tries ~/.config/logid-c/config.ini).
  * Returns true if file was opened and parsed. */
 bool config_load(logid_config_t *cfg, const char *path);
+
+/* Resolve path (or default ~/.config/logid-c/config.ini) into out. */
+bool config_resolve_path(const char *path, char *out, size_t out_cap);
+
+/* Save config as a clean INI file to path (creating ~/.config/logid-c if needed). */
+bool config_save(const logid_config_t *cfg, const char *path);
 
 #endif /* CONFIG_H */

@@ -39,6 +39,29 @@ action_kind_t action_parse(const char *name) {
     return ACTION_NONE;
 }
 
+const char *action_name(action_kind_t action) {
+    switch (action) {
+        case ACTION_MISSION_CONTROL:   return "mission_control";
+        case ACTION_APP_EXPOSE:        return "app_expose";
+        case ACTION_SPACE_LEFT:        return "space_left";
+        case ACTION_SPACE_RIGHT:       return "space_right";
+        case ACTION_SPACE_NEXT_LOOP:   return "space_next_loop";
+        case ACTION_BROWSER_BACK:      return "browser_back";
+        case ACTION_BROWSER_FORWARD:   return "browser_forward";
+        case ACTION_COPY:              return "copy";
+        case ACTION_PASTE:             return "paste";
+        case ACTION_SMARTSHIFT_TOGGLE: return "smartshift_toggle";
+        case ACTION_VOLUME_UP:         return "volume_up";
+        case ACTION_VOLUME_DOWN:       return "volume_down";
+        case ACTION_VOLUME_MUTE:       return "volume_mute";
+        case ACTION_MEDIA_PLAY:        return "media_play";
+        case ACTION_MEDIA_NEXT:        return "media_next";
+        case ACTION_MEDIA_PREV:        return "media_prev";
+        case ACTION_NONE:
+        default:                       return "none";
+    }
+}
+
 static void post_aux_key(uint32_t key_type) {
     static io_connect_t hid_conn = IO_OBJECT_NULL;
     if (hid_conn == IO_OBJECT_NULL) {

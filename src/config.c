@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 void config_init(logid_config_t *cfg) {
     memset(cfg, 0, sizeof(*cfg));
@@ -23,16 +24,22 @@ static bool parse_bool(const char *v) {
     return (strcmp(v, "1") == 0 || strcasecmp(v, "true") == 0 || strcasecmp(v, "yes") == 0);
 }
 
-bool config_load(logid_config_t *cfg, const char *path) {
-    char default_path[512];
-    if (!path) {
-        const char *home = getenv("HOME");
-        if (!home) return false;
-        snprintf(default_path, sizeof(default_path), "%s/.config/logid-c/config.ini", home);
-        path = default_path;
+bool config_resolve_path(const char *path, char *out, size_t out_cap) {
+    if (path && *path) {
+        snprintf(out, out_cap, "%s", path);
+        return true;
     }
+    const char *home = getenv("HOME");
+    if (!home) return false;
+    snprintf(out, out_cap, "%s/.config/logid-c/config.ini", home);
+    return true;
+}
 
-    FILE *f = fopen(path, "r");
+bool config_load(logid_config_t *cfg, const char *path) {
+    char resolved[512];
+    if (!config_resolve_path(path, resolved, sizeof(resolved))) return false;
+
+    FILE *f = fopen(resolved, "r");
     if (!f) return false;
 
     char line[256];
@@ -119,6 +126,65 @@ bool config_load(logid_config_t *cfg, const char *path) {
             else if (strcasecmp(key, "middle") == 0)   cfg->btn_middle = action_parse(val);
         }
     }
+
+    fclose(f);
+    return true;
+}
+
+bool config_save(const logid_config_t *cfg, const char *path) {
+    char resolved[512];
+    if (!config_resolve_path(path, resolved, sizeof(resolved))) return false;
+
+    if (!path || !*path) {
+        const char *home = getenv("HOME");
+        if (home) {
+            char dir[512];
+            snprintf(dir, sizeof(dir), "%s/.config", home);
+            mkdir(dir, 0755);
+            snprintf(dir, sizeof(dir), "%s/.config/logid-c", home);
+            mkdir(dir, 0755);
+        }
+    }
+
+    FILE *f = fopen(resolved, "w");
+    if (!f) return false;
+
+    fprintf(f, "# logid-c configuration\n\n");
+    fprintf(f, "[mx_master]\n");
+    fprintf(f, "dpi = %u\n", cfg->has_dpi ? cfg->dpi : 1600);
+    fprintf(f, "smartshift_mode = %s\n", cfg->smartshift_mode == 1 ? "freespin" : "ratchet");
+    fprintf(f, "smartshift_threshold = %u\n", cfg->smartshift_threshold);
+    fprintf(f, "smartshift_torque = %u\n", cfg->smartshift_torque);
+    fprintf(f, "hires = %s\n", cfg->hires ? "true" : "false");
+    fprintf(f, "invert_scroll = %s\n", cfg->invert_scroll ? "true" : "false");
+    fprintf(f, "invert_thumbwheel = %s\n", cfg->invert_thumbwheel ? "true" : "false");
+    fprintf(f, "thumbwheel_mode = %s\n\n", cfg->thumbwheel_volume ? "volume" : "horizontal");
+
+    fprintf(f, "[mx_keys]\n");
+    fprintf(f, "fn_lock = %s\n", cfg->fn_lock ? "true" : "false");
+    fprintf(f, "backlight = %s\n", cfg->backlight_enabled ? "true" : "false");
+    fprintf(f, "backlight_level = %u\n", cfg->backlight_level);
+    if (cfg->has_os_layout) {
+        fprintf(f, "os_layout = %u\n", cfg->os_layout);
+    }
+    if (cfg->has_disable_keys) {
+        fprintf(f, "disable_keys_mask = 0x%02X\n", cfg->disable_keys_mask);
+    }
+    fprintf(f, "\n");
+
+    fprintf(f, "[gestures]\n");
+    fprintf(f, "threshold = %d\n", cfg->gesture_threshold > 0 ? cfg->gesture_threshold : 50);
+    fprintf(f, "click = %s\n", action_name(cfg->gesture_click));
+    fprintf(f, "up = %s\n", action_name(cfg->gesture_up));
+    fprintf(f, "down = %s\n", action_name(cfg->gesture_down));
+    fprintf(f, "left = %s\n", action_name(cfg->gesture_left));
+    fprintf(f, "right = %s\n\n", action_name(cfg->gesture_right));
+
+    fprintf(f, "[buttons]\n");
+    fprintf(f, "mode_shift = %s\n", action_name(cfg->btn_mode_shift));
+    fprintf(f, "back = %s\n", action_name(cfg->btn_back));
+    fprintf(f, "forward = %s\n", action_name(cfg->btn_forward));
+    fprintf(f, "middle = %s\n", action_name(cfg->btn_middle));
 
     fclose(f);
     return true;

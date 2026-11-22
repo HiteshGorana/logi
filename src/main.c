@@ -4,6 +4,7 @@
 #include "mx_keys.h"
 #include "mx_master.h"
 #include "reprog.h"
+#include "tui.h"
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -473,6 +474,7 @@ int main(int argc, char **argv) {
     bool show_features = false;
     bool do_apply = false;
     bool do_daemon = false;
+    bool do_ui = false;
     const char *cfg_path = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -482,14 +484,17 @@ int main(int argc, char **argv) {
             do_apply = true;
         } else if (strcmp(argv[i], "--daemon") == 0) {
             do_daemon = true;
+        } else if (strcmp(argv[i], "--ui") == 0 || strcmp(argv[i], "--tui") == 0) {
+            do_ui = true;
         } else if ((strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--config") == 0) && i + 1 < argc) {
             cfg_path = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: %s [--list] [--features] [--apply] [--daemon] [-c config.ini]\n", argv[0]);
+            printf("Usage: %s [--list] [--features] [--ui] [--apply] [--daemon] [-c config.ini]\n", argv[0]);
             return 0;
         }
     }
 
+    if (do_ui) return tui_run(cfg_path);
     if (do_daemon) return run_daemon(cfg_path);
     if (do_apply) {
         apply_once(cfg_path);

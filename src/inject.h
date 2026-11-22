@@ -21,10 +21,14 @@ typedef enum {
     ACTION_MEDIA_PLAY,
     ACTION_MEDIA_NEXT,
     ACTION_MEDIA_PREV,
+    ACTION_COUNT,
 } action_kind_t;
 
 /* Parse an action name string (e.g. "mission_control", "space_left"). */
 action_kind_t action_parse(const char *name);
+
+/* Return canonical config name for an action. */
+const char *action_name(action_kind_t action);
 
 /* Execute a macOS action via CoreGraphics CGEventPost.
  * (ACTION_SMARTSHIFT_TOGGLE is handled at the device layer.) */
