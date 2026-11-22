@@ -3,6 +3,8 @@ CFLAGS = -std=c11 -Wall -Wextra -O2 -Isrc
 LDFLAGS = -framework IOKit -framework CoreFoundation -framework CoreGraphics -framework ApplicationServices -lpthread
 
 BUILD_DIR = build
+SIGN_ID ?= Logid-C Dev
+BUNDLE_ID = com.logid-c.agent
 SRCS = src/main.c src/hid_transport.c src/hidpp.c src/mx_master.c src/mx_keys.c src/config.c src/inject.c src/reprog.c
 OBJS = $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS))
 TARGET = $(BUILD_DIR)/logid
@@ -16,6 +18,9 @@ $(BUILD_DIR):
 
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDFLAGS)
+	@if security find-identity -p codesigning | grep -q "$(SIGN_ID)"; then \
+		codesign --force --sign "$(SIGN_ID)" --identifier "$(BUNDLE_ID)" $@; \
+	fi
 
 $(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c -o $@ $<
