@@ -2,6 +2,7 @@
 #define CONFIG_H
 
 #include "inject.h"
+#include "tile.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -51,6 +52,11 @@ typedef struct {
     action_kind_t btn_back;
     action_kind_t btn_forward;
     action_kind_t btn_middle;
+
+    /* [tiling] */
+    bool tiling_enabled;
+    int tiling_gap;
+    tile_shortcut_t tile_shortcuts[TILE_COUNT];
 } logid_config_t;
 
 /* Initialize config with defaults (nothing forced until parsed). */

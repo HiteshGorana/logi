@@ -100,11 +100,12 @@ typedef enum {
     TAB_GESTURES,
     TAB_BUTTONS,
     TAB_KEYBOARD,
+    TAB_TILING,
     TAB_COUNT,
 } ui_tab_t;
 
 static const char *k_tab_names[TAB_COUNT] = {
-    "Mouse", "Gestures", "Buttons", "Keyboard",
+    "Mouse", "Gestures", "Buttons", "Keyboard", "Tiling",
 };
 
 typedef struct {
@@ -148,6 +149,26 @@ typedef enum {
     ROW_BACKLIGHT_LVL,
     ROW_OS_LAYOUT,
     ROW_DISABLE_KEYS,
+
+    ROW_TILE_ENABLED,
+    ROW_TILE_GAP,
+    ROW_TILE_MAXIMIZE,
+    ROW_TILE_MAX_HEIGHT,
+    ROW_TILE_LEFT,
+    ROW_TILE_RIGHT,
+    ROW_TILE_TOP,
+    ROW_TILE_BOTTOM,
+    ROW_TILE_TOP_LEFT,
+    ROW_TILE_TOP_RIGHT,
+    ROW_TILE_BOTTOM_LEFT,
+    ROW_TILE_BOTTOM_RIGHT,
+    ROW_TILE_FIRST_THIRD,
+    ROW_TILE_NEXT_DISP,
+    ROW_TILE_PREV_DISP,
+    ROW_TILE_LARGER,
+    ROW_TILE_SMALLER,
+    ROW_TILE_CENTER,
+    ROW_TILE_RESTORE,
 } row_id_t;
 
 typedef struct {
@@ -186,6 +207,26 @@ static const ui_item_t k_items[] = {
     { TAB_KEYBOARD, ROW_BACKLIGHT_LVL,     "backlight_level",      "[mx_keys] backlight_level",        "0x1982/1983 Backlight",  "Keyboard backlight brightness level (0..7)." },
     { TAB_KEYBOARD, ROW_OS_LAYOUT,         "os_layout",            "[mx_keys] os_layout",              "0x4531 MultiPlatform",   "Host OS layout index (0=macOS, 1=Win/Linux)." },
     { TAB_KEYBOARD, ROW_DISABLE_KEYS,      "disable_keys_mask",    "[mx_keys] disable_keys_mask",      "0x4521 DisableKeys",     "Bitmask: 0x01 Caps, 0x02 Num, 0x04 Scr, 0x08 Ins." },
+
+    { TAB_TILING,   ROW_TILE_ENABLED,      "enabled",              "[tiling] enabled",                 "AXUIElement + Tap",      "Enable global window-tiling keyboard shortcuts." },
+    { TAB_TILING,   ROW_TILE_GAP,          "gap",                  "[tiling] gap",                     "AXUIElement Geometry",   "Window & screen edge gap in pixels (0..64)." },
+    { TAB_TILING,   ROW_TILE_MAXIMIZE,     "maximize",             "[tiling] maximize",                "Maximize (100%)",        "Toggle default shortcut (ctrl+opt+return)." },
+    { TAB_TILING,   ROW_TILE_MAX_HEIGHT,   "maximize_height",      "[tiling] maximize_height",         "Maximize Height",        "Toggle default shortcut (ctrl+opt+shift+up)." },
+    { TAB_TILING,   ROW_TILE_LEFT,         "left",                 "[tiling] left",                    "Halves (Left 50%)",      "Toggle default shortcut (ctrl+opt+left)." },
+    { TAB_TILING,   ROW_TILE_RIGHT,        "right",                "[tiling] right",                   "Halves (Right 50%)",     "Toggle default shortcut (ctrl+opt+right)." },
+    { TAB_TILING,   ROW_TILE_TOP,          "top",                  "[tiling] top",                     "Halves (Top 50%)",       "Toggle default shortcut (ctrl+opt+up)." },
+    { TAB_TILING,   ROW_TILE_BOTTOM,       "bottom",               "[tiling] bottom",                  "Halves (Bottom 50%)",    "Toggle default shortcut (ctrl+opt+down)." },
+    { TAB_TILING,   ROW_TILE_TOP_LEFT,     "top_left",             "[tiling] top_left",                "Corners (Top-Left)",     "Toggle default shortcut (ctrl+opt+u)." },
+    { TAB_TILING,   ROW_TILE_TOP_RIGHT,    "top_right",            "[tiling] top_right",               "Corners (Top-Right)",    "Toggle default shortcut (ctrl+opt+i)." },
+    { TAB_TILING,   ROW_TILE_BOTTOM_LEFT,  "bottom_left",          "[tiling] bottom_left",             "Corners (Bottom-Left)",  "Toggle default shortcut (ctrl+opt+j)." },
+    { TAB_TILING,   ROW_TILE_BOTTOM_RIGHT, "bottom_right",         "[tiling] bottom_right",            "Corners (Bottom-Right)", "Toggle default shortcut (ctrl+opt+k)." },
+    { TAB_TILING,   ROW_TILE_FIRST_THIRD,  "first_third",          "[tiling] first_third",             "Thirds (1st Third)",     "Toggle default shortcut (ctrl+opt+d)." },
+    { TAB_TILING,   ROW_TILE_NEXT_DISP,    "next_display_centered","[tiling] next_display_centered",   "Display (Next Ctr)",     "Toggle default shortcut (ctrl+opt+cmd+right)." },
+    { TAB_TILING,   ROW_TILE_PREV_DISP,    "prev_display_centered","[tiling] prev_display_centered",   "Display (Prev Ctr)",     "Toggle default shortcut (ctrl+opt+cmd+left)." },
+    { TAB_TILING,   ROW_TILE_LARGER,       "larger",               "[tiling] larger",                  "Size (+40px)",           "Toggle default shortcut (ctrl+opt+=)." },
+    { TAB_TILING,   ROW_TILE_SMALLER,      "smaller",              "[tiling] smaller",                 "Size (-40px)",           "Toggle default shortcut (ctrl+opt+-)." },
+    { TAB_TILING,   ROW_TILE_CENTER,       "move_to_center",       "[tiling] move_to_center",          "Other (Center)",         "Toggle default shortcut (ctrl+opt+c)." },
+    { TAB_TILING,   ROW_TILE_RESTORE,      "restore",              "[tiling] restore",                 "Other (Restore)",        "Toggle default shortcut (ctrl+opt+delete)." },
 };
 
 static const size_t k_item_count = sizeof(k_items) / sizeof(k_items[0]);
@@ -411,6 +452,46 @@ static void modify_item(logid_config_t *cfg, row_id_t id, int delta) {
             cfg->disable_keys_mask = (uint8_t)v;
             break;
         }
+        case ROW_TILE_ENABLED:
+            cfg->tiling_enabled = !cfg->tiling_enabled;
+            break;
+        case ROW_TILE_GAP: {
+            int v = cfg->tiling_gap + delta * 2;
+            if (v < 0) v = 0;
+            if (v > 64) v = 64;
+            cfg->tiling_gap = v;
+            break;
+        }
+        default: {
+            /* Toggle tiling shortcut between default and disabled */
+            tile_action_t ta = TILE_NONE;
+            if (id == ROW_TILE_MAXIMIZE) ta = TILE_MAXIMIZE;
+            else if (id == ROW_TILE_MAX_HEIGHT) ta = TILE_MAXIMIZE_HEIGHT;
+            else if (id == ROW_TILE_LEFT) ta = TILE_LEFT;
+            else if (id == ROW_TILE_RIGHT) ta = TILE_RIGHT;
+            else if (id == ROW_TILE_TOP) ta = TILE_TOP;
+            else if (id == ROW_TILE_BOTTOM) ta = TILE_BOTTOM;
+            else if (id == ROW_TILE_TOP_LEFT) ta = TILE_TOP_LEFT;
+            else if (id == ROW_TILE_TOP_RIGHT) ta = TILE_TOP_RIGHT;
+            else if (id == ROW_TILE_BOTTOM_LEFT) ta = TILE_BOTTOM_LEFT;
+            else if (id == ROW_TILE_BOTTOM_RIGHT) ta = TILE_BOTTOM_RIGHT;
+            else if (id == ROW_TILE_FIRST_THIRD) ta = TILE_FIRST_THIRD;
+            else if (id == ROW_TILE_NEXT_DISP) ta = TILE_NEXT_DISPLAY_CENTERED;
+            else if (id == ROW_TILE_PREV_DISP) ta = TILE_PREV_DISPLAY_CENTERED;
+            else if (id == ROW_TILE_LARGER) ta = TILE_LARGER;
+            else if (id == ROW_TILE_SMALLER) ta = TILE_SMALLER;
+            else if (id == ROW_TILE_CENTER) ta = TILE_MOVE_TO_CENTER;
+            else if (id == ROW_TILE_RESTORE) ta = TILE_RESTORE;
+            if (ta != TILE_NONE) {
+                if (cfg->tile_shortcuts[ta].enabled) {
+                    cfg->tile_shortcuts[ta].enabled = false;
+                } else {
+                    const tile_meta_t *m = tile_get_meta(ta);
+                    if (m && m->default_shortcut) tile_parse_shortcut(m->default_shortcut, &cfg->tile_shortcuts[ta]);
+                }
+            }
+            break;
+        }
     }
 }
 
@@ -559,6 +640,25 @@ static void format_plain_val(const logid_config_t *cfg, row_id_t id, char *buf, 
         case ROW_BACKLIGHT_LVL:     snprintf(buf, cap, "%u / 7", cfg->backlight_level); break;
         case ROW_OS_LAYOUT:         snprintf(buf, cap, "%s", cfg->os_layout == 0 ? "macOS (0)" : "Win/Linux (1)"); break;
         case ROW_DISABLE_KEYS:      snprintf(buf, cap, "0x%02X", cfg->disable_keys_mask); break;
+        case ROW_TILE_ENABLED:      snprintf(buf, cap, "%s", cfg->tiling_enabled ? "ON" : "OFF"); break;
+        case ROW_TILE_GAP:          snprintf(buf, cap, "%d px", cfg->tiling_gap); break;
+        case ROW_TILE_MAXIMIZE:     tile_format_shortcut(&cfg->tile_shortcuts[TILE_MAXIMIZE], buf, cap); break;
+        case ROW_TILE_MAX_HEIGHT:   tile_format_shortcut(&cfg->tile_shortcuts[TILE_MAXIMIZE_HEIGHT], buf, cap); break;
+        case ROW_TILE_LEFT:         tile_format_shortcut(&cfg->tile_shortcuts[TILE_LEFT], buf, cap); break;
+        case ROW_TILE_RIGHT:        tile_format_shortcut(&cfg->tile_shortcuts[TILE_RIGHT], buf, cap); break;
+        case ROW_TILE_TOP:          tile_format_shortcut(&cfg->tile_shortcuts[TILE_TOP], buf, cap); break;
+        case ROW_TILE_BOTTOM:       tile_format_shortcut(&cfg->tile_shortcuts[TILE_BOTTOM], buf, cap); break;
+        case ROW_TILE_TOP_LEFT:     tile_format_shortcut(&cfg->tile_shortcuts[TILE_TOP_LEFT], buf, cap); break;
+        case ROW_TILE_TOP_RIGHT:    tile_format_shortcut(&cfg->tile_shortcuts[TILE_TOP_RIGHT], buf, cap); break;
+        case ROW_TILE_BOTTOM_LEFT:  tile_format_shortcut(&cfg->tile_shortcuts[TILE_BOTTOM_LEFT], buf, cap); break;
+        case ROW_TILE_BOTTOM_RIGHT: tile_format_shortcut(&cfg->tile_shortcuts[TILE_BOTTOM_RIGHT], buf, cap); break;
+        case ROW_TILE_FIRST_THIRD:  tile_format_shortcut(&cfg->tile_shortcuts[TILE_FIRST_THIRD], buf, cap); break;
+        case ROW_TILE_NEXT_DISP:    tile_format_shortcut(&cfg->tile_shortcuts[TILE_NEXT_DISPLAY_CENTERED], buf, cap); break;
+        case ROW_TILE_PREV_DISP:    tile_format_shortcut(&cfg->tile_shortcuts[TILE_PREV_DISPLAY_CENTERED], buf, cap); break;
+        case ROW_TILE_LARGER:       tile_format_shortcut(&cfg->tile_shortcuts[TILE_LARGER], buf, cap); break;
+        case ROW_TILE_SMALLER:      tile_format_shortcut(&cfg->tile_shortcuts[TILE_SMALLER], buf, cap); break;
+        case ROW_TILE_CENTER:       tile_format_shortcut(&cfg->tile_shortcuts[TILE_MOVE_TO_CENTER], buf, cap); break;
+        case ROW_TILE_RESTORE:      tile_format_shortcut(&cfg->tile_shortcuts[TILE_RESTORE], buf, cap); break;
     }
 }
 
@@ -643,7 +743,7 @@ static void render(const logid_config_t *cfg, const live_device_t *dev,
     int right_col = left_w + 1;
 
     /* Left Pane: Settings Box */
-    draw_box(body_top, 1, body_h, left_w, th->box_set, "²", "config", "Tab / 1-4", th);
+    draw_box(body_top, 1, body_h, left_w, th->box_set, "²", "config", "Tab / 1-5", th);
 
     /* Tab bar inside Settings Box (row body_top + 1) */
     move_to(body_top + 1, 3);
@@ -660,16 +760,21 @@ static void render(const logid_config_t *cfg, const live_device_t *dev,
     fputs(th->box_set, stdout);
     print_rep("─", left_w - 2);
 
-    /* Items list */
-    size_t idxs[16];
-    size_t count = tab_items(tab, idxs, 16);
+    /* Items list (scrollable when tab has more rows than list_h) */
+    size_t idxs[32];
+    size_t count = tab_items(tab, idxs, 32);
     int inner_w = left_w - 4;
     int list_h = body_h - 4;
+    size_t scroll = 0;
+    if (list_h > 0 && sel >= (size_t)list_h) {
+        scroll = sel - (size_t)list_h + 1;
+    }
 
-    for (size_t i = 0; i < count && (int)i < list_h; i++) {
+    for (int row_i = 0; row_i < list_h && (scroll + (size_t)row_i) < count; row_i++) {
+        size_t i = scroll + (size_t)row_i;
         const ui_item_t *it = &k_items[idxs[i]];
         bool is_sel = (i == sel);
-        int r = body_top + 3 + (int)i;
+        int r = body_top + 3 + row_i;
         move_to(r, 3);
 
         char val[64];
@@ -874,8 +979,8 @@ int tui_run(const char *cfg_path) {
              loaded ? "Loaded config." : "New config (unsaved).");
 
     while (!g_quit) {
-        size_t idxs[16];
-        size_t count = tab_items(tab, idxs, 16);
+        size_t idxs[32];
+        size_t count = tab_items(tab, idxs, 32);
         if (sel >= count && count > 0) sel = count - 1;
 
         const btop_theme_t *th = dark_mode ? &k_btop_dark : &k_btop_light;
@@ -910,7 +1015,7 @@ int tui_run(const char *cfg_path) {
         } else if (ch == '\t') {
             tab = (ui_tab_t)((tab + 1) % TAB_COUNT);
             sel = 0;
-        } else if (ch >= '1' && ch <= '4') {
+        } else if (ch >= '1' && ch <= '5') {
             tab = (ui_tab_t)(ch - '1');
             sel = 0;
         } else if (ch == 't' || ch == 'T') {

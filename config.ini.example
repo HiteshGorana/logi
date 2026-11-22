@@ -33,3 +33,24 @@ mode_shift = mission_control
 back = browser_back
 forward = browser_forward
 middle = none
+
+[tiling]
+enabled = true
+gap = 0
+maximize = ctrl+opt+return
+maximize_height = ctrl+opt+shift+up
+left = ctrl+opt+left
+right = ctrl+opt+right
+top = ctrl+opt+up
+bottom = ctrl+opt+down
+top_left = ctrl+opt+u
+top_right = ctrl+opt+i
+bottom_left = ctrl+opt+j
+bottom_right = ctrl+opt+k
+first_third = ctrl+opt+d
+next_display_centered = ctrl+opt+cmd+right
+prev_display_centered = ctrl+opt+cmd+left
+larger = ctrl+opt+=
+smaller = ctrl+opt+-
+move_to_center = ctrl+opt+c
+restore = ctrl+opt+delete

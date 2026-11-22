@@ -4,6 +4,7 @@
 #include "mx_keys.h"
 #include "mx_master.h"
 #include "reprog.h"
+#include "tile.h"
 #include "tui.h"
 
 #include <ApplicationServices/ApplicationServices.h>
@@ -53,6 +54,9 @@ static size_t g_reprog_count = 0;
 static bool g_thumbwheel_volume = false;
 static bool g_thumbwheel_invert = false;
 static bool g_invert_mouse_scroll = false;
+static bool g_tiling_enabled = false;
+static int g_tiling_gap = 0;
+static tile_shortcut_t g_tile_shortcuts[TILE_COUNT];
 static time_t g_last_reload = 0;
 
 static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
@@ -61,8 +65,21 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
     (void)refcon;
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
         if (g_scroll_tap) {
-            fprintf(stderr, "[daemon] Scroll event tap disabled by macOS; re-enabling.\n");
+            fprintf(stderr, "[daemon] Event tap disabled by macOS; re-enabling.\n");
             CGEventTapEnable(g_scroll_tap, true);
+        }
+        return event;
+    }
+    if (type == kCGEventKeyDown && g_tiling_enabled) {
+        CGKeyCode kc = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+        CGEventFlags fl = CGEventGetFlags(event);
+        tile_action_t act = tile_match_keydown(kc, fl, g_tile_shortcuts);
+        if (act != TILE_NONE) {
+            const tile_meta_t *m = tile_get_meta(act);
+            printf("[tile] %s\n", m ? m->name : "?");
+            fflush(stdout);
+            tile_execute(act, g_tiling_gap);
+            return NULL; /* swallow matched tiling hotkey */
         }
         return event;
     }
@@ -235,6 +252,9 @@ static void daemon_reload(const char *cfg_path) {
     g_thumbwheel_volume = cfg.thumbwheel_volume;
     g_thumbwheel_invert = cfg.invert_thumbwheel;
     g_invert_mouse_scroll = cfg.has_hires_wheel && cfg.invert_scroll;
+    g_tiling_enabled = cfg.tiling_enabled;
+    g_tiling_gap = cfg.tiling_gap;
+    memcpy(g_tile_shortcuts, cfg.tile_shortcuts, sizeof(g_tile_shortcuts));
 
     g_ep_count = hid_transport_open_all(g_eps, MAX_ENDPOINTS);
     for (size_t i = 0; i < g_ep_count; i++) {
@@ -420,18 +440,23 @@ static int run_daemon(const char *cfg_path) {
         IOHIDManagerOpen(mgr, kIOHIDOptionsTypeNone);
     }
 
-    /* Event tap for MX Master 2S horizontal thumbwheel -> Volume Up/Down */
+    /* Event tap for MX Master 2S thumbwheel volume + global window-tiling hotkeys */
     g_scroll_tap = CGEventTapCreate(
         kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
-        CGEventMaskBit(kCGEventScrollWheel), scroll_tap_cb, NULL);
+        CGEventMaskBit(kCGEventScrollWheel) | CGEventMaskBit(kCGEventKeyDown),
+        scroll_tap_cb, NULL);
     CFRunLoopSourceRef tap_src = NULL;
     if (g_scroll_tap) {
         tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_scroll_tap, 0);
         CFRunLoopAddSource(g_main_rl, tap_src, kCFRunLoopCommonModes);
         CGEventTapEnable(g_scroll_tap, true);
     } else {
-        fprintf(stderr, "warn: CGEventTapCreate failed (grant Accessibility permission for thumbwheel volume).\n");
+        fprintf(stderr, "warn: CGEventTapCreate failed (grant Accessibility permission for thumbwheel/tiling).\n");
     }
+
+    printf("[daemon] Ready (%zu Logitech endpoint(s), tiling: %s). Press Ctrl+C to stop.\n",
+           g_ep_count, (g_tiling_enabled && g_scroll_tap) ? "enabled" : "off");
+    fflush(stdout);
 
     CFRunLoopRun();
 
@@ -475,6 +500,7 @@ int main(int argc, char **argv) {
     bool do_apply = false;
     bool do_daemon = false;
     bool do_ui = false;
+    const char *tile_cmd = NULL;
     const char *cfg_path = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -486,14 +512,27 @@ int main(int argc, char **argv) {
             do_daemon = true;
         } else if (strcmp(argv[i], "--ui") == 0 || strcmp(argv[i], "--tui") == 0) {
             do_ui = true;
+        } else if (strcmp(argv[i], "--tile") == 0 && i + 1 < argc) {
+            tile_cmd = argv[++i];
         } else if ((strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--config") == 0) && i + 1 < argc) {
             cfg_path = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: %s [--list] [--features] [--ui] [--apply] [--daemon] [-c config.ini]\n", argv[0]);
+            printf("Usage: %s [--list] [--features] [--ui] [--apply] [--daemon] [--tile <action>] [-c config.ini]\n", argv[0]);
             return 0;
         }
     }
 
+    if (tile_cmd) {
+        tile_action_t act = tile_parse_action(tile_cmd);
+        if (act == TILE_NONE) {
+            fprintf(stderr, "error: unknown tile action '%s'\n", tile_cmd);
+            return 1;
+        }
+        logid_config_t cfg;
+        config_init(&cfg);
+        config_load(&cfg, cfg_path);
+        return tile_execute(act, cfg.tiling_gap) ? 0 : 1;
+    }
     if (do_ui) return tui_run(cfg_path);
     if (do_daemon) return run_daemon(cfg_path);
     if (do_apply) {

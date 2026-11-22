@@ -11,6 +11,9 @@ void config_init(logid_config_t *cfg) {
     cfg->smartshift_threshold = 30;
     cfg->smartshift_torque = 50;
     cfg->hires = true;
+    cfg->tiling_enabled = true;
+    cfg->tiling_gap = 0;
+    tile_init_default_shortcuts(cfg->tile_shortcuts);
 }
 
 static char *trim(char *s) {
@@ -124,6 +127,19 @@ bool config_load(logid_config_t *cfg, const char *path) {
             else if (strcasecmp(key, "back") == 0)     cfg->btn_back = action_parse(val);
             else if (strcasecmp(key, "forward") == 0)  cfg->btn_forward = action_parse(val);
             else if (strcasecmp(key, "middle") == 0)   cfg->btn_middle = action_parse(val);
+        } else if (strcasecmp(section, "tiling") == 0) {
+            if (strcasecmp(key, "enabled") == 0) {
+                cfg->tiling_enabled = parse_bool(val);
+            } else if (strcasecmp(key, "gap") == 0) {
+                cfg->tiling_gap = atoi(val);
+                if (cfg->tiling_gap < 0) cfg->tiling_gap = 0;
+                if (cfg->tiling_gap > 64) cfg->tiling_gap = 64;
+            } else {
+                tile_action_t act = tile_parse_action(key);
+                if (act != TILE_NONE) {
+                    tile_parse_shortcut(val, &cfg->tile_shortcuts[act]);
+                }
+            }
         }
     }
 
@@ -184,7 +200,19 @@ bool config_save(const logid_config_t *cfg, const char *path) {
     fprintf(f, "mode_shift = %s\n", action_name(cfg->btn_mode_shift));
     fprintf(f, "back = %s\n", action_name(cfg->btn_back));
     fprintf(f, "forward = %s\n", action_name(cfg->btn_forward));
-    fprintf(f, "middle = %s\n", action_name(cfg->btn_middle));
+    fprintf(f, "middle = %s\n\n", action_name(cfg->btn_middle));
+
+    fprintf(f, "[tiling]\n");
+    fprintf(f, "enabled = %s\n", cfg->tiling_enabled ? "true" : "false");
+    fprintf(f, "gap = %d\n", cfg->tiling_gap);
+    for (int i = 1; i < TILE_COUNT; i++) {
+        if (cfg->tile_shortcuts[i].enabled) {
+            const tile_meta_t *m = tile_get_meta((tile_action_t)i);
+            char sc[64];
+            tile_format_shortcut(&cfg->tile_shortcuts[i], sc, sizeof(sc));
+            if (m && m->name) fprintf(f, "%s = %s\n", m->name, sc);
+        }
+    }
 
     fclose(f);
     return true;

@@ -5,7 +5,7 @@ LDFLAGS = -framework IOKit -framework CoreFoundation -framework CoreGraphics -fr
 BUILD_DIR = build
 SIGN_ID ?= Logid-C Dev
 BUNDLE_ID = com.logid-c.agent
-SRCS = src/main.c src/hid_transport.c src/hidpp.c src/mx_master.c src/mx_keys.c src/config.c src/inject.c src/reprog.c src/tui.c
+SRCS = src/main.c src/hid_transport.c src/hidpp.c src/mx_master.c src/mx_keys.c src/config.c src/inject.c src/reprog.c src/tui.c src/tile.c
 OBJS = $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS))
 TARGET = $(BUILD_DIR)/logid
 
