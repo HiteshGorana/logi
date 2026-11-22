@@ -1,8 +1,9 @@
 # logid-c
 
-A lightweight (~144 KB), zero-dependency **C11** macOS background daemon and `btop`-style config UI that unifies:
+A lightweight (~145 KB), zero-dependency **C11** macOS background daemon and `btop`-style config UI that unifies:
 - **Logitech MX Master & MX Keys** hardware control over HID++ 2.0 (replaces `OpenLogi.app`)
 - **macOS Window Tiling & Drag-to-Edge Snap Areas** with translucent preview overlay (replaces `Rectangle Pro.app`)
+- **Automatic BSP & Stack Window Tiling** with keyboard navigation (replaces SIP-enabled `yabai` + `skhd`)
 - **MacBook / Magic Trackpad Multitouch Gestures** via `MultitouchSupport.framework` (replaces `Multitouch.app`)
 
 Built directly on macOS system frameworks (`IOKit`, `CoreFoundation`, `CoreGraphics`, `ApplicationServices`, lazy-loaded `AppKit`).
@@ -24,6 +25,7 @@ Built directly on macOS system frameworks (`IOKit`, `CoreFoundation`, `CoreGraph
   - **Display & Space**: `next_display`, `prev_display`, `next_display_centered` (`⌃⌥⌘→`), `prev_display_centered` (`⌃⌥⌘←`), `next_space`, `prev_space`
   - **Snap, Size, Other, Multi-Window**: `larger` (`⌃⌥=`), `smaller` (`⌃⌥-`), `move_to_center` (`⌃⌥C`), `restore` (`⌃⌥⌫`), `last`, `left_and_right`, `corner_tiles`, `thirds_tiles`, `cascade_app`, etc.
 - **Drag-to-Edge Snap Areas**: Drag any window to a screen edge or corner to see a translucent Apple-blue preview rectangle and release to snap.
+- **Automatic BSP & Stack Tiling (`[bsp]`, off by default)**: Optional `yabai` + `skhd`-style automatic window manager with per-display binary space partitioning (`bsp`), `stack`, and `float` layouts, configurable outer padding, inner `window_gap`, `split_ratio`, `float_apps` exclusions, and built-in hotkeys (`opt+h/j/k/l` focus, `opt+shift+h/j/k/l` swap, `opt+r` rotate, `opt+shift+0` balance, `opt+shift+=/−` resize, `opt+t` toggle float, `opt+m` cycle layout, `opt+n/p` stack next/prev).
 
 ### 3. Trackpad Multitouch Gestures
 - **48 Gestures** (One, Two, Three, and Four Touch):
@@ -48,6 +50,7 @@ Compiles into `build/logid` (`-Os`, `-Wl,-dead_strip`, `strip -x`, auto-signed w
 ./build/logid --features                            # + full HID++ 2.0 feature table
 ./build/logid --ui [-c config.ini.example]          # Launch btop-style config UI
 ./build/logid --tile left                           # One-shot window tiling action
+./build/logid --bsp reflow                          # One-shot BSP/Stack tiling action
 ./build/logid --apply  -c config.ini.example        # One-shot hardware apply
 ./build/logid --daemon -c config.ini.example        # Foreground daemon (Ctrl+C to stop)
 ```
@@ -65,7 +68,7 @@ make uninstall
 Logs are written to `/tmp/logid-c.log` and `/tmp/logid-c.err` with timestamps (`HH:MM:SS INFO [subsys] ...`).
 
 ## Configuration (`~/.config/logid-c/config.ini`)
-See [config.ini.example](config.ini.example) for a complete template covering `[mx_master]`, `[mx_keys]`, `[gestures]`, `[buttons]`, `[tiling]`, and `[trackpad]`.
+See [config.ini.example](config.ini.example) for a complete template covering `[mx_master]`, `[mx_keys]`, `[gestures]`, `[buttons]`, `[tiling]`, `[trackpad]`, and `[bsp]`.
 
 ### Available Actions (Buttons, Mouse Gestures & Trackpad)
 `mission_control`, `app_expose`, `space_left`, `space_right`, `space_next_loop`, `browser_back`, `browser_forward`, `copy`, `paste`, `smartshift_toggle`, `volume_up`, `volume_down`, `volume_mute`, `media_play`, `media_next`, `media_prev`, `middle_click`, `none`

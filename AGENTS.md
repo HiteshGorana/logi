@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guide for AI agents and contributors working on **logid-c**: a small (~144 KB), zero-dependency C11 macOS background daemon and `btop`-style config TUI. It unifies Logitech MX Master/MX Keys HID++ 2.0 control, macOS window tiling + drag-to-edge snap areas, and MacBook/Magic Trackpad multitouch gestures.
+Guide for AI agents and contributors working on **logid-c**: a small (~145 KB), zero-dependency C11 macOS background daemon and `btop`-style config TUI. It unifies Logitech MX Master/MX Keys HID++ 2.0 control, macOS window tiling + drag-to-edge snap areas + automatic BSP/Stack tiling, and MacBook/Magic Trackpad multitouch gestures.
 
 ## Ground rules
 - **C11 + macOS system frameworks only** (`IOKit`, `CoreFoundation`, `CoreGraphics`, `ApplicationServices`, `libobjc`, lazy-loaded `AppKit` and `MultitouchSupport.framework`). No third-party libraries, no Objective-C `.m` files, no Swift, no build systems beyond `make`.
@@ -17,6 +17,7 @@ make app                                       # -> build/Logid.app (LSUIElement
 ./build/logid --features                       # + full HID++ feature table
 ./build/logid --ui [-c config.ini.example]     # btop-style interactive config TUI (6 tabs)
 ./build/logid --tile left                      # one-shot window tiling test
+./build/logid --bsp reflow                     # one-shot BSP/Stack tiling test
 ./build/logid --apply  -c config.ini.example   # one-shot hardware apply
 ./build/logid --daemon -c config.ini.example   # foreground daemon (Ctrl+C to stop)
 make install-app / make uninstall-app          # /Applications/Logid.app + /usr/local/bin/logid symlink + launchd agent
@@ -36,11 +37,12 @@ make install / make uninstall                  # bare /usr/local/bin/logid + lau
 | `src/reprog.{c,h}` | Runtime | ReprogControlsV4 `0x1B04` CID diversion, gesture RawXY state machine, diverted thumbwheel → volume, clean `reprog_teardown()` on exit |
 | `src/inject.{c,h}` | Runtime | Action enum + parser/serializer, CGEvent keyboard shortcuts, NX aux keys (volume/media), `middle_click`, `space_next_loop` |
 | `src/tile.{c,h}` | Tiling | Table-driven 95+ window-tiling actions (`AXUIElement` + `AXEnhancedUserInterface` workaround + `CGWindowList` frontmost PID fallback), global hotkey matching, drag-to-edge Snap Areas |
+| `src/bsp.{c,h}` | Auto-Tiling | Optional `yabai`+`skhd`-style automatic BSP/Stack/Float tiling per display (`_AXUIElementGetWindow`, `CFRunLoopTimer` window reconciliation, directional focus/swap/warp/rotate/flip/balance/resize/stack) |
 | `src/overlay.{c,h}` | Tiling UI | Pure C11 lazy-loaded `AppKit` translucent Apple-blue snap preview `NSWindow` via `objc_msgSend` |
 | `src/trackpad.{c,h}` | Trackpad | 48 multitouch gestures via `dlopen(MultitouchSupport.framework)` + `CGEventTap` click interception |
 | `src/tui.{c,h}` | TUI | Zero-dependency `termios` + TrueColor `btop`-style 6-tab config editor (`Mouse`, `Gestures`, `Buttons`, `Keyboard`, `Tiling`, `Trackpad`) with dark/light themes |
 | `src/log.{c,h}` | Logging | Thread-safe timestamped structured logger with automatic TTY colors |
-| `src/config.{c,h}` | Config | INI parser & writer (`~/.config/logid-c/config.ini`) for all 6 sections |
+| `src/config.{c,h}` | Config | INI parser & writer (`~/.config/logid-c/config.ini`) for all 7 sections |
 | `src/main.c` | Daemon | CLI, apply/probe, main-thread HID event queue (`CFRunLoopSource`), non-blocking `CFRunLoopTimer` wake/hotplug reload, unified `CGEventTap` |
 
 ## HID++ & macOS domain primer
@@ -71,6 +73,7 @@ make install / make uninstall                  # bare /usr/local/bin/logid + lau
 |---|---|
 | MX Master 2S over BLE: discovery, ping, name, battery, DPI, SmartShift, HiResWheel invert, Gesture/Mode Shift diversion, exit restore, gestures, `space_next_loop`, Mission Control | **Verified on hardware** |
 | Window Tiling (`--tile`, global hotkeys, Drag-to-Edge Snap Areas + translucent overlay) | **Verified on hardware** |
+| Automatic BSP & Stack Tiling (`--bsp reflow`, `[bsp]` config & hotkeys) | **Verified (`--bsp reflow`); daemon hotkeys untested** |
 | Trackpad Multitouch (`MultitouchSupport.framework`, `click_3`, `tap_3`) | **Verified on hardware** |
 | `btop`-style `--ui` (6 tabs, dark/light themes) & structured logger | **Verified** |
 | MX Master 3/3S (`0x2111`, `0x2150`), MX Keys (`mx_keys.c`), Bolt/Unifying | **Untested** |
