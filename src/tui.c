@@ -101,11 +101,12 @@ typedef enum {
     TAB_BUTTONS,
     TAB_KEYBOARD,
     TAB_TILING,
+    TAB_TRACKPAD,
     TAB_COUNT,
 } ui_tab_t;
 
 static const char *k_tab_names[TAB_COUNT] = {
-    "Mouse", "Gestures", "Buttons", "Keyboard", "Tiling",
+    "Mouse", "Gestures", "Buttons", "Keyboard", "Tiling", "Trackpad",
 };
 
 typedef struct {
@@ -169,6 +170,23 @@ typedef enum {
     ROW_TILE_SMALLER,
     ROW_TILE_CENTER,
     ROW_TILE_RESTORE,
+
+    ROW_TP_ENABLED,
+    ROW_TP_CLICK_3,
+    ROW_TP_TAP_3,
+    ROW_TP_CLICK_4,
+    ROW_TP_TAP_4,
+    ROW_TP_SWIPE_3_UP,
+    ROW_TP_SWIPE_3_DOWN,
+    ROW_TP_SWIPE_3_LEFT,
+    ROW_TP_SWIPE_3_RIGHT,
+    ROW_TP_SWIPE_4_UP,
+    ROW_TP_SWIPE_4_DOWN,
+    ROW_TP_SWIPE_4_LEFT,
+    ROW_TP_SWIPE_4_RIGHT,
+    ROW_TP_SWIPE_2_EDGE,
+    ROW_TP_REST1_LEFT,
+    ROW_TP_REST1_RIGHT,
 } row_id_t;
 
 typedef struct {
@@ -227,6 +245,23 @@ static const ui_item_t k_items[] = {
     { TAB_TILING,   ROW_TILE_SMALLER,      "smaller",              "[tiling] smaller",                 "Size (-40px)",           "Toggle default shortcut (ctrl+opt+-)." },
     { TAB_TILING,   ROW_TILE_CENTER,       "move_to_center",       "[tiling] move_to_center",          "Other (Center)",         "Toggle default shortcut (ctrl+opt+c)." },
     { TAB_TILING,   ROW_TILE_RESTORE,      "restore",              "[tiling] restore",                 "Other (Restore)",        "Toggle default shortcut (ctrl+opt+delete)." },
+
+    { TAB_TRACKPAD, ROW_TP_ENABLED,        "enabled",              "[trackpad] enabled",               "MultitouchSupport",      "Enable built-in / Magic Trackpad gestures." },
+    { TAB_TRACKPAD, ROW_TP_CLICK_3,        "click_3",              "[trackpad] click_3",               "Three Touch Click",      "Click with 3 fingers (default: middle_click)." },
+    { TAB_TRACKPAD, ROW_TP_TAP_3,          "tap_3",                "[trackpad] tap_3",                 "Three Touch Tap",        "Light tap with 3 fingers." },
+    { TAB_TRACKPAD, ROW_TP_CLICK_4,        "click_4",              "[trackpad] click_4",               "Four Touch Click",       "Click with 4 fingers." },
+    { TAB_TRACKPAD, ROW_TP_TAP_4,          "tap_4",                "[trackpad] tap_4",                 "Four Touch Tap",         "Light tap with 4 fingers." },
+    { TAB_TRACKPAD, ROW_TP_SWIPE_3_UP,     "swipe_3_up",           "[trackpad] swipe_3_up",            "Three Touch Swipe",      "Swipe up with 3 fingers." },
+    { TAB_TRACKPAD, ROW_TP_SWIPE_3_DOWN,   "swipe_3_down",         "[trackpad] swipe_3_down",          "Three Touch Swipe",      "Swipe down with 3 fingers." },
+    { TAB_TRACKPAD, ROW_TP_SWIPE_3_LEFT,   "swipe_3_left",         "[trackpad] swipe_3_left",          "Three Touch Swipe",      "Swipe left with 3 fingers." },
+    { TAB_TRACKPAD, ROW_TP_SWIPE_3_RIGHT,  "swipe_3_right",        "[trackpad] swipe_3_right",         "Three Touch Swipe",      "Swipe right with 3 fingers." },
+    { TAB_TRACKPAD, ROW_TP_SWIPE_4_UP,     "swipe_4_up",           "[trackpad] swipe_4_up",            "Four Touch Swipe",       "Swipe up with 4 fingers." },
+    { TAB_TRACKPAD, ROW_TP_SWIPE_4_DOWN,   "swipe_4_down",         "[trackpad] swipe_4_down",          "Four Touch Swipe",       "Swipe down with 4 fingers." },
+    { TAB_TRACKPAD, ROW_TP_SWIPE_4_LEFT,   "swipe_4_left",         "[trackpad] swipe_4_left",          "Four Touch Swipe",       "Swipe left with 4 fingers." },
+    { TAB_TRACKPAD, ROW_TP_SWIPE_4_RIGHT,  "swipe_4_right",        "[trackpad] swipe_4_right",         "Four Touch Swipe",       "Swipe right with 4 fingers." },
+    { TAB_TRACKPAD, ROW_TP_SWIPE_2_EDGE,   "swipe_2_left_edge",    "[trackpad] swipe_2_left_edge",     "Two Touch Edge",         "Swipe 2 fingers from left trackpad edge." },
+    { TAB_TRACKPAD, ROW_TP_REST1_LEFT,     "rest_1_tap_1_left",    "[trackpad] rest_1_tap_1_left",     "Two Touch TipTap",       "Rest 1 finger, tap 1 to the left." },
+    { TAB_TRACKPAD, ROW_TP_REST1_RIGHT,    "rest_1_tap_1_right",   "[trackpad] rest_1_tap_1_right",    "Two Touch TipTap",       "Rest 1 finger, tap 1 to the right." },
 };
 
 static const size_t k_item_count = sizeof(k_items) / sizeof(k_items[0]);
@@ -462,6 +497,22 @@ static void modify_item(logid_config_t *cfg, row_id_t id, int delta) {
             cfg->tiling_gap = v;
             break;
         }
+        case ROW_TP_ENABLED:       cfg->trackpad_enabled = !cfg->trackpad_enabled; break;
+        case ROW_TP_CLICK_3:       cfg->trackpad_gestures[TP_CLICK_3] = cycle_action(cfg->trackpad_gestures[TP_CLICK_3], delta); break;
+        case ROW_TP_TAP_3:         cfg->trackpad_gestures[TP_TAP_3] = cycle_action(cfg->trackpad_gestures[TP_TAP_3], delta); break;
+        case ROW_TP_CLICK_4:       cfg->trackpad_gestures[TP_CLICK_4] = cycle_action(cfg->trackpad_gestures[TP_CLICK_4], delta); break;
+        case ROW_TP_TAP_4:         cfg->trackpad_gestures[TP_TAP_4] = cycle_action(cfg->trackpad_gestures[TP_TAP_4], delta); break;
+        case ROW_TP_SWIPE_3_UP:    cfg->trackpad_gestures[TP_SWIPE_3_UP] = cycle_action(cfg->trackpad_gestures[TP_SWIPE_3_UP], delta); break;
+        case ROW_TP_SWIPE_3_DOWN:  cfg->trackpad_gestures[TP_SWIPE_3_DOWN] = cycle_action(cfg->trackpad_gestures[TP_SWIPE_3_DOWN], delta); break;
+        case ROW_TP_SWIPE_3_LEFT:  cfg->trackpad_gestures[TP_SWIPE_3_LEFT] = cycle_action(cfg->trackpad_gestures[TP_SWIPE_3_LEFT], delta); break;
+        case ROW_TP_SWIPE_3_RIGHT: cfg->trackpad_gestures[TP_SWIPE_3_RIGHT] = cycle_action(cfg->trackpad_gestures[TP_SWIPE_3_RIGHT], delta); break;
+        case ROW_TP_SWIPE_4_UP:    cfg->trackpad_gestures[TP_SWIPE_4_UP] = cycle_action(cfg->trackpad_gestures[TP_SWIPE_4_UP], delta); break;
+        case ROW_TP_SWIPE_4_DOWN:  cfg->trackpad_gestures[TP_SWIPE_4_DOWN] = cycle_action(cfg->trackpad_gestures[TP_SWIPE_4_DOWN], delta); break;
+        case ROW_TP_SWIPE_4_LEFT:  cfg->trackpad_gestures[TP_SWIPE_4_LEFT] = cycle_action(cfg->trackpad_gestures[TP_SWIPE_4_LEFT], delta); break;
+        case ROW_TP_SWIPE_4_RIGHT: cfg->trackpad_gestures[TP_SWIPE_4_RIGHT] = cycle_action(cfg->trackpad_gestures[TP_SWIPE_4_RIGHT], delta); break;
+        case ROW_TP_SWIPE_2_EDGE:  cfg->trackpad_gestures[TP_SWIPE_2_LEFT_EDGE] = cycle_action(cfg->trackpad_gestures[TP_SWIPE_2_LEFT_EDGE], delta); break;
+        case ROW_TP_REST1_LEFT:    cfg->trackpad_gestures[TP_REST_1_TAP_1_LEFT] = cycle_action(cfg->trackpad_gestures[TP_REST_1_TAP_1_LEFT], delta); break;
+        case ROW_TP_REST1_RIGHT:   cfg->trackpad_gestures[TP_REST_1_TAP_1_RIGHT] = cycle_action(cfg->trackpad_gestures[TP_REST_1_TAP_1_RIGHT], delta); break;
         default: {
             /* Toggle tiling shortcut between default and disabled */
             tile_action_t ta = TILE_NONE;
@@ -659,6 +710,22 @@ static void format_plain_val(const logid_config_t *cfg, row_id_t id, char *buf, 
         case ROW_TILE_SMALLER:      tile_format_shortcut(&cfg->tile_shortcuts[TILE_SMALLER], buf, cap); break;
         case ROW_TILE_CENTER:       tile_format_shortcut(&cfg->tile_shortcuts[TILE_MOVE_TO_CENTER], buf, cap); break;
         case ROW_TILE_RESTORE:      tile_format_shortcut(&cfg->tile_shortcuts[TILE_RESTORE], buf, cap); break;
+        case ROW_TP_ENABLED:        snprintf(buf, cap, "%s", cfg->trackpad_enabled ? "ON" : "OFF"); break;
+        case ROW_TP_CLICK_3:        snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_CLICK_3])); break;
+        case ROW_TP_TAP_3:          snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_TAP_3])); break;
+        case ROW_TP_CLICK_4:        snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_CLICK_4])); break;
+        case ROW_TP_TAP_4:          snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_TAP_4])); break;
+        case ROW_TP_SWIPE_3_UP:     snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_SWIPE_3_UP])); break;
+        case ROW_TP_SWIPE_3_DOWN:   snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_SWIPE_3_DOWN])); break;
+        case ROW_TP_SWIPE_3_LEFT:   snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_SWIPE_3_LEFT])); break;
+        case ROW_TP_SWIPE_3_RIGHT:  snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_SWIPE_3_RIGHT])); break;
+        case ROW_TP_SWIPE_4_UP:     snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_SWIPE_4_UP])); break;
+        case ROW_TP_SWIPE_4_DOWN:   snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_SWIPE_4_DOWN])); break;
+        case ROW_TP_SWIPE_4_LEFT:   snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_SWIPE_4_LEFT])); break;
+        case ROW_TP_SWIPE_4_RIGHT:  snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_SWIPE_4_RIGHT])); break;
+        case ROW_TP_SWIPE_2_EDGE:   snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_SWIPE_2_LEFT_EDGE])); break;
+        case ROW_TP_REST1_LEFT:     snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_REST_1_TAP_1_LEFT])); break;
+        case ROW_TP_REST1_RIGHT:    snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_REST_1_TAP_1_RIGHT])); break;
     }
 }
 
@@ -743,7 +810,7 @@ static void render(const logid_config_t *cfg, const live_device_t *dev,
     int right_col = left_w + 1;
 
     /* Left Pane: Settings Box */
-    draw_box(body_top, 1, body_h, left_w, th->box_set, "²", "config", "Tab / 1-5", th);
+    draw_box(body_top, 1, body_h, left_w, th->box_set, "²", "config", "Tab / 1-6", th);
 
     /* Tab bar inside Settings Box (row body_top + 1) */
     move_to(body_top + 1, 3);
@@ -1015,7 +1082,7 @@ int tui_run(const char *cfg_path) {
         } else if (ch == '\t') {
             tab = (ui_tab_t)((tab + 1) % TAB_COUNT);
             sel = 0;
-        } else if (ch >= '1' && ch <= '5') {
+        } else if (ch >= '1' && ch <= '6') {
             tab = (ui_tab_t)(ch - '1');
             sel = 0;
         } else if (ch == 't' || ch == 'T') {
