@@ -4,6 +4,7 @@
 #include <IOKit/hidsystem/IOHIDLib.h>
 #include <IOKit/hidsystem/ev_keymap.h>
 #include <dlfcn.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -62,7 +63,16 @@ static void post_aux_key(uint32_t key_type) {
 }
 
 static void post_key_combo(CGKeyCode key, CGEventFlags flags) {
-    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    if (!AXIsProcessTrusted()) {
+        fprintf(stderr, "warn: Accessibility permission not granted; cannot inject keystrokes.\n");
+    }
+
+    /* macOS Dock requires Fn + NumericPad flags on arrow keys for Mission Control / Spaces hotkeys */
+    if (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN) {
+        flags |= kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad;
+    }
+
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
     if (!src) return;
 
     CGEventRef down = CGEventCreateKeyboardEvent(src, key, true);
@@ -70,8 +80,9 @@ static void post_key_combo(CGKeyCode key, CGEventFlags flags) {
     if (down && up) {
         CGEventSetFlags(down, flags);
         CGEventSetFlags(up, flags);
-        CGEventPost(kCGHIDEventTap, down);
-        CGEventPost(kCGHIDEventTap, up);
+        CGEventPost(kCGSessionEventTap, down);
+        usleep(15000);
+        CGEventPost(kCGSessionEventTap, up);
     }
     if (down) CFRelease(down);
     if (up) CFRelease(up);
