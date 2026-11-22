@@ -156,14 +156,15 @@ bool config_load(logid_config_t *cfg, const char *path) {
                 }
             }
         } else if (strcasecmp(section, "bsp") == 0) {
-            if (strcasecmp(key, "enabled") == 0)             cfg->bsp.enabled = parse_bool(val);
-            else if (strcasecmp(key, "layout") == 0)         cfg->bsp.layout = bsp_parse_layout(val);
-            else if (strcasecmp(key, "top_padding") == 0)    cfg->bsp.top_padding = atoi(val);
-            else if (strcasecmp(key, "bottom_padding") == 0) cfg->bsp.bottom_padding = atoi(val);
-            else if (strcasecmp(key, "left_padding") == 0)   cfg->bsp.left_padding = atoi(val);
-            else if (strcasecmp(key, "right_padding") == 0)  cfg->bsp.right_padding = atoi(val);
-            else if (strcasecmp(key, "window_gap") == 0)     cfg->bsp.window_gap = atoi(val);
-            else if (strcasecmp(key, "split_ratio") == 0)    cfg->bsp.split_ratio = atof(val);
+            if (strcasecmp(key, "enabled") == 0)                  cfg->bsp.enabled = parse_bool(val);
+            else if (strcasecmp(key, "layout") == 0)              cfg->bsp.layout = bsp_parse_layout(val);
+            else if (strcasecmp(key, "focus_follows_mouse") == 0) cfg->bsp.focus_follows_mouse = bsp_parse_ffm(val);
+            else if (strcasecmp(key, "top_padding") == 0)         cfg->bsp.top_padding = atoi(val);
+            else if (strcasecmp(key, "bottom_padding") == 0)      cfg->bsp.bottom_padding = atoi(val);
+            else if (strcasecmp(key, "left_padding") == 0)        cfg->bsp.left_padding = atoi(val);
+            else if (strcasecmp(key, "right_padding") == 0)       cfg->bsp.right_padding = atoi(val);
+            else if (strcasecmp(key, "window_gap") == 0)          cfg->bsp.window_gap = atoi(val);
+            else if (strcasecmp(key, "split_ratio") == 0)         cfg->bsp.split_ratio = atof(val);
             else if (strcasecmp(key, "float_apps") == 0) {
                 snprintf(cfg->bsp.float_apps, sizeof(cfg->bsp.float_apps), "%s", val);
             } else {
@@ -172,6 +173,8 @@ bool config_load(logid_config_t *cfg, const char *path) {
                     tile_parse_shortcut(val, &cfg->bsp.shortcuts[act]);
                 }
             }
+        } else if (strcasecmp(section, "daemon") == 0) {
+            if (strcasecmp(key, "menubar") == 0) cfg->menubar_enabled = parse_bool(val);
         }
     }
 
@@ -258,6 +261,7 @@ bool config_save(const logid_config_t *cfg, const char *path) {
     fprintf(f, "\n[bsp]\n");
     fprintf(f, "enabled = %s\n", cfg->bsp.enabled ? "true" : "false");
     fprintf(f, "layout = %s\n", bsp_layout_name(cfg->bsp.layout));
+    fprintf(f, "focus_follows_mouse = %s\n", bsp_ffm_name(cfg->bsp.focus_follows_mouse));
     fprintf(f, "top_padding = %d\n", cfg->bsp.top_padding);
     fprintf(f, "bottom_padding = %d\n", cfg->bsp.bottom_padding);
     fprintf(f, "left_padding = %d\n", cfg->bsp.left_padding);
@@ -272,6 +276,9 @@ bool config_save(const logid_config_t *cfg, const char *path) {
             fprintf(f, "%s = %s\n", bsp_action_name((bsp_action_t)i), sc);
         }
     }
+
+    fprintf(f, "\n[daemon]\n");
+    fprintf(f, "menubar = %s\n", cfg->menubar_enabled ? "true" : "false");
 
     fclose(f);
     return true;

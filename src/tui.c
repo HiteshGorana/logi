@@ -102,11 +102,12 @@ typedef enum {
     TAB_KEYBOARD,
     TAB_TILING,
     TAB_TRACKPAD,
+    TAB_BSP,
     TAB_COUNT,
 } ui_tab_t;
 
 static const char *k_tab_names[TAB_COUNT] = {
-    "Mouse", "Gestures", "Buttons", "Keyboard", "Tiling", "Trackpad",
+    "Mouse", "Gestures", "Buttons", "Keyboard", "Tiling", "Trackpad", "BSP",
 };
 
 typedef struct {
@@ -188,6 +189,17 @@ typedef enum {
     ROW_TP_SWIPE_2_EDGE,
     ROW_TP_REST1_LEFT,
     ROW_TP_REST1_RIGHT,
+
+    ROW_BSP_ENABLED,
+    ROW_BSP_LAYOUT,
+    ROW_BSP_FFM,
+    ROW_BSP_GAP,
+    ROW_BSP_PAD_TOP,
+    ROW_BSP_PAD_BOTTOM,
+    ROW_BSP_PAD_LEFT,
+    ROW_BSP_PAD_RIGHT,
+    ROW_BSP_RATIO,
+    ROW_DAEMON_MENUBAR,
 } row_id_t;
 
 typedef struct {
@@ -264,6 +276,17 @@ static const ui_item_t k_items[] = {
     { TAB_TRACKPAD, ROW_TP_SWIPE_2_EDGE,   "swipe_2_left_edge",    "[trackpad] swipe_2_left_edge",     "Two Touch Edge",         "Swipe 2 fingers from left trackpad edge." },
     { TAB_TRACKPAD, ROW_TP_REST1_LEFT,     "rest_1_tap_1_left",    "[trackpad] rest_1_tap_1_left",     "Two Touch TipTap",       "Rest 1 finger, tap 1 to the left." },
     { TAB_TRACKPAD, ROW_TP_REST1_RIGHT,    "rest_1_tap_1_right",   "[trackpad] rest_1_tap_1_right",    "Two Touch TipTap",       "Rest 1 finger, tap 1 to the right." },
+
+    { TAB_BSP,      ROW_BSP_ENABLED,       "enabled",              "[bsp] enabled",                    "Auto BSP / Stack",       "Enable automatic yabai+skhd style window tiling." },
+    { TAB_BSP,      ROW_BSP_LAYOUT,        "layout",               "[bsp] layout",                     "BSP / Stack / Float",    "Active tiling mode: bsp, stack, or float." },
+    { TAB_BSP,      ROW_BSP_FFM,           "focus_follows_mouse",  "[bsp] focus_follows_mouse",        "Hover Focus",            "Focus tiled window under cursor (off/autofocus/autoraise)." },
+    { TAB_BSP,      ROW_BSP_GAP,           "window_gap",           "[bsp] window_gap",                 "Inner Gap (px)",         "Gap between tiled sibling windows (0..64)." },
+    { TAB_BSP,      ROW_BSP_PAD_TOP,       "top_padding",          "[bsp] top_padding",                "Outer Padding",          "Top display margin in pixels (0..64)." },
+    { TAB_BSP,      ROW_BSP_PAD_BOTTOM,    "bottom_padding",       "[bsp] bottom_padding",             "Outer Padding",          "Bottom display margin in pixels (0..64)." },
+    { TAB_BSP,      ROW_BSP_PAD_LEFT,      "left_padding",         "[bsp] left_padding",               "Outer Padding",          "Left display margin in pixels (0..64)." },
+    { TAB_BSP,      ROW_BSP_PAD_RIGHT,     "right_padding",        "[bsp] right_padding",              "Outer Padding",          "Right display margin in pixels (0..64)." },
+    { TAB_BSP,      ROW_BSP_RATIO,         "split_ratio",          "[bsp] split_ratio",                "BSP Split Ratio",        "Default binary split ratio (0.10..0.90)." },
+    { TAB_BSP,      ROW_DAEMON_MENUBAR,    "menubar",              "[daemon] menubar",                 "NSStatusItem",           "Show battery % and BSP layout in macOS menu bar." },
 };
 
 static const size_t k_item_count = sizeof(k_items) / sizeof(k_items[0]);
@@ -518,6 +541,52 @@ static void modify_item(logid_config_t *cfg, row_id_t id, int delta) {
         case ROW_TP_SWIPE_2_EDGE:  cfg->trackpad_gestures[TP_SWIPE_2_LEFT_EDGE] = cycle_action(cfg->trackpad_gestures[TP_SWIPE_2_LEFT_EDGE], delta); break;
         case ROW_TP_REST1_LEFT:    cfg->trackpad_gestures[TP_REST_1_TAP_1_LEFT] = cycle_action(cfg->trackpad_gestures[TP_REST_1_TAP_1_LEFT], delta); break;
         case ROW_TP_REST1_RIGHT:   cfg->trackpad_gestures[TP_REST_1_TAP_1_RIGHT] = cycle_action(cfg->trackpad_gestures[TP_REST_1_TAP_1_RIGHT], delta); break;
+        case ROW_BSP_ENABLED:      cfg->bsp.enabled = !cfg->bsp.enabled; break;
+        case ROW_BSP_LAYOUT:       cfg->bsp.layout = (bsp_layout_t)(((int)cfg->bsp.layout + delta + 3) % 3); break;
+        case ROW_BSP_FFM:          cfg->bsp.focus_follows_mouse = (bsp_ffm_t)(((int)cfg->bsp.focus_follows_mouse + delta + 3) % 3); break;
+        case ROW_BSP_GAP: {
+            int v = cfg->bsp.window_gap + delta * 2;
+            if (v < 0) v = 0;
+            if (v > 64) v = 64;
+            cfg->bsp.window_gap = v;
+            break;
+        }
+        case ROW_BSP_PAD_TOP: {
+            int v = cfg->bsp.top_padding + delta * 2;
+            if (v < 0) v = 0;
+            if (v > 64) v = 64;
+            cfg->bsp.top_padding = v;
+            break;
+        }
+        case ROW_BSP_PAD_BOTTOM: {
+            int v = cfg->bsp.bottom_padding + delta * 2;
+            if (v < 0) v = 0;
+            if (v > 64) v = 64;
+            cfg->bsp.bottom_padding = v;
+            break;
+        }
+        case ROW_BSP_PAD_LEFT: {
+            int v = cfg->bsp.left_padding + delta * 2;
+            if (v < 0) v = 0;
+            if (v > 64) v = 64;
+            cfg->bsp.left_padding = v;
+            break;
+        }
+        case ROW_BSP_PAD_RIGHT: {
+            int v = cfg->bsp.right_padding + delta * 2;
+            if (v < 0) v = 0;
+            if (v > 64) v = 64;
+            cfg->bsp.right_padding = v;
+            break;
+        }
+        case ROW_BSP_RATIO: {
+            double v = cfg->bsp.split_ratio + delta * 0.05;
+            if (v < 0.10) v = 0.10;
+            if (v > 0.90) v = 0.90;
+            cfg->bsp.split_ratio = v;
+            break;
+        }
+        case ROW_DAEMON_MENUBAR:   cfg->menubar_enabled = !cfg->menubar_enabled; break;
         default: {
             /* Toggle tiling shortcut between default and disabled */
             tile_action_t ta = TILE_NONE;
@@ -732,7 +801,26 @@ static void format_plain_val(const logid_config_t *cfg, row_id_t id, char *buf, 
         case ROW_TP_SWIPE_2_EDGE:   snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_SWIPE_2_LEFT_EDGE])); break;
         case ROW_TP_REST1_LEFT:     snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_REST_1_TAP_1_LEFT])); break;
         case ROW_TP_REST1_RIGHT:    snprintf(buf, cap, "%s", action_name(cfg->trackpad_gestures[TP_REST_1_TAP_1_RIGHT])); break;
+        case ROW_BSP_ENABLED:       snprintf(buf, cap, "%s", cfg->bsp.enabled ? "ON" : "OFF"); break;
+        case ROW_BSP_LAYOUT:        snprintf(buf, cap, "%s", bsp_layout_name(cfg->bsp.layout)); break;
+        case ROW_BSP_FFM:           snprintf(buf, cap, "%s", bsp_ffm_name(cfg->bsp.focus_follows_mouse)); break;
+        case ROW_BSP_GAP:           snprintf(buf, cap, "%d px", cfg->bsp.window_gap); break;
+        case ROW_BSP_PAD_TOP:       snprintf(buf, cap, "%d px", cfg->bsp.top_padding); break;
+        case ROW_BSP_PAD_BOTTOM:    snprintf(buf, cap, "%d px", cfg->bsp.bottom_padding); break;
+        case ROW_BSP_PAD_LEFT:      snprintf(buf, cap, "%d px", cfg->bsp.left_padding); break;
+        case ROW_BSP_PAD_RIGHT:     snprintf(buf, cap, "%d px", cfg->bsp.right_padding); break;
+        case ROW_BSP_RATIO:         snprintf(buf, cap, "%.2f", cfg->bsp.split_ratio); break;
+        case ROW_DAEMON_MENUBAR:    snprintf(buf, cap, "%s", cfg->menubar_enabled ? "ON" : "OFF"); break;
     }
+}
+
+static bool signal_daemon_reload(void) {
+    FILE *f = fopen("/tmp/logid-c.pid", "r");
+    if (!f) return false;
+    int pid = 0;
+    bool ok = (fscanf(f, "%d", &pid) == 1 && pid > 1 && kill((pid_t)pid, SIGHUP) == 0);
+    fclose(f);
+    return ok;
 }
 
 static void render(const logid_config_t *cfg, const live_device_t *dev,
@@ -1072,7 +1160,7 @@ int tui_run(const char *cfg_path) {
 
         if (confirm_quit) {
             if (ch == 's' || ch == 'S') {
-                config_save(&cfg, cfg_path);
+                if (config_save(&cfg, cfg_path)) signal_daemon_reload();
                 break;
             } else if (ch == 'd' || ch == 'D' || ch == 'q' || ch == 'Q') {
                 break;
@@ -1088,7 +1176,7 @@ int tui_run(const char *cfg_path) {
         } else if (ch == '\t') {
             tab = (ui_tab_t)((tab + 1) % TAB_COUNT);
             sel = 0;
-        } else if (ch >= '1' && ch <= '6') {
+        } else if (ch >= '1' && ch <= '7') {
             tab = (ui_tab_t)(ch - '1');
             sel = 0;
         } else if (ch == 't' || ch == 'T') {
@@ -1114,7 +1202,9 @@ int tui_run(const char *cfg_path) {
             stamp_time(status_time, sizeof(status_time));
             if (config_save(&cfg, cfg_path)) {
                 dirty = false;
-                snprintf(status, sizeof(status), "Saved config.");
+                bool reloaded = signal_daemon_reload();
+                snprintf(status, sizeof(status), "%s",
+                         reloaded ? "Saved + reloaded daemon." : "Saved config.");
                 status_kind = 1;
             } else {
                 snprintf(status, sizeof(status), "Write failed!");

@@ -3,6 +3,7 @@
 #include "hid_transport.h"
 #include "hidpp.h"
 #include "log.h"
+#include "menubar.h"
 #include "mx_keys.h"
 #include "mx_master.h"
 #include "reprog.h"
@@ -15,14 +16,18 @@
 #include <IOKit/IOMessage.h>
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <time.h>
 #include <unistd.h>
+
+#define DAEMON_PID_FILE "/tmp/logid-c.pid"
 
 #define MAX_ENDPOINTS   16
 #define MAX_DEVICES     16
@@ -36,6 +41,8 @@ typedef struct {
 } queued_event_t;
 
 static volatile sig_atomic_t g_stop = 0;
+static volatile sig_atomic_t g_sighup = 0;
+static int g_last_battery = -1;
 static CFRunLoopRef g_main_rl = NULL;
 static CFRunLoopSourceRef g_event_src = NULL;
 static CFRunLoopTimerRef g_reload_timer = NULL;
@@ -108,6 +115,12 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
         }
         return event;
     }
+    if (type == kCGEventMouseMoved) {
+        if (bsp_is_active()) {
+            bsp_on_mouse_moved(CGEventGetLocation(event));
+        }
+        return event;
+    }
     if (type == kCGEventKeyDown) {
         CGKeyCode kc = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
         CGEventFlags fl = CGEventGetFlags(event);
@@ -116,6 +129,9 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
             if (bact != BSP_ACT_NONE) {
                 log_info("bsp", "%s", bsp_action_name(bact));
                 bsp_execute(bact);
+                if (bact == BSP_ACT_TOGGLE_LAYOUT) {
+                    menubar_update(g_last_battery, bsp_is_active(), bsp_layout_name(bsp_get_layout()));
+                }
                 return NULL;
             }
         }
@@ -158,10 +174,19 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
 }
 
 static void handle_signal(int sig) {
-    (void)sig;
+    if (sig == SIGHUP) {
+        g_sighup = 1;
+        if (g_event_src && g_main_rl) {
+            CFRunLoopSourceSignal(g_event_src);
+            CFRunLoopWakeUp(g_main_rl);
+        }
+        return;
+    }
     g_stop = 1;
     if (g_main_rl) CFRunLoopStop(g_main_rl);
 }
+
+static void daemon_reload(const char *cfg_path);
 
 /* Runs on the endpoint's HID callback thread: only enqueues and wakes main run loop. */
 static void on_hidpp_event(void *ctx, const uint8_t *report, size_t len) {
@@ -188,6 +213,12 @@ static void on_hidpp_event(void *ctx, const uint8_t *report, size_t len) {
 /* Runs on the main thread: drains queued HID++ notifications safely. */
 static void drain_event_queue(void *info) {
     (void)info;
+    if (g_sighup) {
+        g_sighup = 0;
+        log_info("daemon", "Received SIGHUP; reloading config");
+        daemon_reload(g_config_path);
+        return;
+    }
     for (;;) {
         queued_event_t ev;
         pthread_mutex_lock(&g_evq_lock);
@@ -311,19 +342,30 @@ static void daemon_reload(const char *cfg_path) {
         g_trackpad_count = 0;
     }
     bsp_start(&cfg.bsp, g_main_rl);
+    menubar_set_enabled(cfg.menubar_enabled);
 
+    g_last_battery = -1;
     g_ep_count = hid_transport_open_all(g_eps, MAX_ENDPOINTS);
     for (size_t i = 0; i < g_ep_count; i++) {
         const hid_endpoint_info_t *info = hid_transport_info(g_eps[i]);
         if (info->kind == TRANSPORT_BOLT || info->kind == TRANSPORT_UNIFYING) {
             for (uint8_t slot = 1; slot <= 6; slot++) {
                 apply_to_device(g_eps[i], slot, &cfg, true);
+                if (g_last_battery < 0) {
+                    hidpp_battery_t b = hidpp_get_battery(g_eps[i], slot);
+                    if (b.present) g_last_battery = b.level;
+                }
             }
         } else {
             apply_to_device(g_eps[i], HIDPP_DEV_DIRECT, &cfg, true);
+            if (g_last_battery < 0) {
+                hidpp_battery_t b = hidpp_get_battery(g_eps[i], HIDPP_DEV_DIRECT);
+                if (b.present) g_last_battery = b.level;
+            }
         }
         hid_transport_set_event_callback(g_eps[i], on_hidpp_event, g_eps[i]);
     }
+    menubar_update(g_last_battery, bsp_is_active(), bsp_layout_name(bsp_get_layout()));
     fflush(stdout);
 }
 
@@ -453,9 +495,24 @@ static void hotplug_cb(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef dev
 }
 
 static int run_daemon(const char *cfg_path) {
+    int lock_fd = open(DAEMON_PID_FILE, O_CREAT | O_RDWR, 0644);
+    if (lock_fd >= 0) {
+        if (flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
+            log_error("daemon", "Another logid-c daemon is already running (%s)", DAEMON_PID_FILE);
+            close(lock_fd);
+            return 1;
+        }
+        if (ftruncate(lock_fd, 0) == 0) {
+            char pid_buf[32];
+            int n = snprintf(pid_buf, sizeof(pid_buf), "%d\n", (int)getpid());
+            if (n > 0) (void)write(lock_fd, pid_buf, (size_t)n);
+        }
+    }
+
     g_config_path = cfg_path;
     signal(SIGINT, handle_signal);
     signal(SIGTERM, handle_signal);
+    signal(SIGHUP, handle_signal);
 
     g_main_rl = CFRunLoopGetCurrent();
 
@@ -499,6 +556,7 @@ static int run_daemon(const char *cfg_path) {
         kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
         CGEventMaskBit(kCGEventScrollWheel) |
         CGEventMaskBit(kCGEventKeyDown) |
+        CGEventMaskBit(kCGEventMouseMoved) |
         CGEventMaskBit(kCGEventLeftMouseDown) |
         CGEventMaskBit(kCGEventLeftMouseDragged) |
         CGEventMaskBit(kCGEventLeftMouseUp),
@@ -518,6 +576,7 @@ static int run_daemon(const char *cfg_path) {
 
     CFRunLoopRun();
 
+    menubar_destroy();
     bsp_stop();
     trackpad_stop();
 
@@ -551,6 +610,11 @@ static int run_daemon(const char *cfg_path) {
         IODeregisterForSystemPower(&pwr_notifier);
         IOServiceClose(g_pwr_root);
         IONotificationPortDestroy(pwr_port);
+    }
+    if (lock_fd >= 0) {
+        unlink(DAEMON_PID_FILE);
+        flock(lock_fd, LOCK_UN);
+        close(lock_fd);
     }
     log_info("daemon", "Stopped");
     return 0;

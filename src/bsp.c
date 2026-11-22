@@ -90,6 +90,8 @@ static size_t g_disp_count = 0;
 static CGWindowID g_floated[BSP_MAX_FLOATS];
 static size_t g_floated_count = 0;
 static uint64_t g_last_fingerprint = 0;
+static CGWindowID g_last_ffm_wid = 0;
+static CFAbsoluteTime g_last_ffm_ts = 0.0;
 
 void bsp_config_init(bsp_config_t *cfg) {
     memset(cfg, 0, sizeof(*cfg));
@@ -122,6 +124,21 @@ const char *bsp_layout_name(bsp_layout_t layout) {
         case BSP_LAYOUT_BSP:   return "bsp";
         case BSP_LAYOUT_STACK: return "stack";
         default:               return "float";
+    }
+}
+
+bsp_ffm_t bsp_parse_ffm(const char *s) {
+    if (!s) return BSP_FFM_OFF;
+    if (strcasecmp(s, "autofocus") == 0) return BSP_FFM_AUTOFOCUS;
+    if (strcasecmp(s, "autoraise") == 0) return BSP_FFM_AUTORAISE;
+    return BSP_FFM_OFF;
+}
+
+const char *bsp_ffm_name(bsp_ffm_t ffm) {
+    switch (ffm) {
+        case BSP_FFM_AUTOFOCUS: return "autofocus";
+        case BSP_FFM_AUTORAISE: return "autoraise";
+        default:                return "off";
     }
 }
 
@@ -731,6 +748,46 @@ void bsp_stop(void) {
 
 bool bsp_is_active(void) {
     return g_running && g_cfg.enabled;
+}
+
+bsp_layout_t bsp_get_layout(void) {
+    return g_cfg.layout;
+}
+
+void bsp_on_mouse_moved(CGPoint pt) {
+    if (!g_running || !g_cfg.enabled ||
+        g_cfg.focus_follows_mouse == BSP_FFM_OFF ||
+        g_cfg.layout == BSP_LAYOUT_FLOAT) {
+        return;
+    }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - g_last_ffm_ts < 0.08) return;
+    g_last_ffm_ts = now;
+
+    for (size_t di = 0; di < g_disp_count; di++) {
+        bsp_node_t *leaves[BSP_MAX_WINDOWS];
+        size_t cnt = 0;
+        node_collect_leaves(g_displays[di].root, leaves, &cnt, BSP_MAX_WINDOWS);
+        for (size_t i = 0; i < cnt; i++) {
+            if (CGRectContainsPoint(leaves[i]->frame, pt)) {
+                if (leaves[i]->wid != g_last_ffm_wid) {
+                    g_last_ffm_wid = leaves[i]->wid;
+                    AXUIElementRef app = NULL;
+                    AXUIElementRef win = ax_find_window(leaves[i]->pid, leaves[i]->wid, &app);
+                    if (win) {
+                        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue);
+                        AXUIElementSetAttributeValue(win, kAXMainAttribute, kCFBooleanTrue);
+                        if (g_cfg.focus_follows_mouse == BSP_FFM_AUTORAISE) {
+                            AXUIElementPerformAction(win, kAXRaiseAction);
+                        }
+                        CFRelease(win);
+                        CFRelease(app);
+                    }
+                }
+                return;
+            }
+        }
+    }
 }
 
 bsp_action_t bsp_match_keydown(CGKeyCode keycode, CGEventFlags flags) {

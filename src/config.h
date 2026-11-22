@@ -67,6 +67,9 @@ typedef struct {
 
     /* [bsp] */
     bsp_config_t bsp;
+
+    /* [daemon] */
+    bool menubar_enabled;
 } logid_config_t;
 
 /* Initialize config with defaults (nothing forced until parsed). */

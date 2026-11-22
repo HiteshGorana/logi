@@ -66,8 +66,9 @@ tap_3 = mission_control
 # swipe_4_right = space_left
 
 [bsp]
-enabled = false                 # true = automatic BSP/Stack tiling (yabai + skhd style)
+enabled = true                 # true = automatic BSP/Stack tiling (yabai + skhd style)
 layout = bsp                    # bsp | stack | float
+focus_follows_mouse = off       # off | autofocus | autoraise
 top_padding = 8
 bottom_padding = 8
 left_padding = 8
@@ -91,3 +92,6 @@ toggle_float = opt+t
 toggle_layout = opt+m
 stack_next = opt+n
 stack_prev = opt+p
+
+[daemon]
+menubar = false                 # true = show battery & BSP layout in macOS menu bar
