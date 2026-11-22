@@ -54,8 +54,13 @@ Compiles into `build/logid` (`-Os`, `-Wl,-dead_strip`, `strip -x`, auto-signed w
 
 ### Install as a Background Service (`launchd`)
 ```bash
-make install      # Installs /usr/local/bin/logid, ~/.config/logid-c/config.ini, and LaunchAgent
-make uninstall    # Unloads LaunchAgent and removes /usr/local/bin/logid
+# Recommended: install as signed /Applications/Logid.app (no Dock icon) + /usr/local/bin/logid symlink
+make install-app
+make uninstall-app
+
+# Or bare binary only (/usr/local/bin/logid)
+make install
+make uninstall
 ```
 Logs are written to `/tmp/logid-c.log` and `/tmp/logid-c.err` with timestamps (`HH:MM:SS INFO [subsys] ...`).
 
@@ -66,4 +71,4 @@ See [config.ini.example](config.ini.example) for a complete template covering `[
 `mission_control`, `app_expose`, `space_left`, `space_right`, `space_next_loop`, `browser_back`, `browser_forward`, `copy`, `paste`, `smartshift_toggle`, `volume_up`, `volume_down`, `volume_mute`, `media_play`, `media_next`, `media_prev`, `middle_click`, `none`
 
 ## macOS Permissions
-Grant **Accessibility** and **Input Monitoring** (System Settings → Privacy & Security) to `/usr/local/bin/logid` (or `build/logid` when running locally). Because `make` signs every build with the local `Logid-C Dev` certificate (`com.logid-c.agent`), TCC grants persist across rebuilds.
+Grant **Accessibility** and **Input Monitoring** (System Settings → Privacy & Security) to `/Applications/Logid.app` (after `make install-app`) or `build/logid` when running locally. Because `make` signs every build with the local `Logid-C Dev` certificate (`com.logid-c.agent`), TCC grants persist across rebuilds.

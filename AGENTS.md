@@ -12,13 +12,15 @@ Guide for AI agents and contributors working on **logid-c**: a small (~144 KB), 
 ## Build, run, verify
 ```bash
 make                                           # -> build/logid (-Os, dead_strip, strip -x, auto-signed with "Logid-C Dev")
+make app                                       # -> build/Logid.app (LSUIElement=true bundle signed with "Logid-C Dev")
 ./build/logid --list                           # devices, battery, DPI, SmartShift, wheel state
 ./build/logid --features                       # + full HID++ feature table
 ./build/logid --ui [-c config.ini.example]     # btop-style interactive config TUI (6 tabs)
 ./build/logid --tile left                      # one-shot window tiling test
 ./build/logid --apply  -c config.ini.example   # one-shot hardware apply
 ./build/logid --daemon -c config.ini.example   # foreground daemon (Ctrl+C to stop)
-make install / make uninstall                  # launchd agent com.logid-c.agent (logs: /tmp/logid-c.{log,err})
+make install-app / make uninstall-app          # /Applications/Logid.app + /usr/local/bin/logid symlink + launchd agent
+make install / make uninstall                  # bare /usr/local/bin/logid + launchd agent (logs: /tmp/logid-c.{log,err})
 ```
 - **Before testing, quit competing agents**: `OpenLogi.app` (`org.openlogi.agent.service`), `Rectangle Pro.app`, and `Multitouch.app`.
 - **Verification loop:** `make` → test `--list` / `--apply` / `--tile` / `--daemon` and verify structured log lines (`HH:MM:SS INFO [subsys] ...`).
