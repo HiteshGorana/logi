@@ -1032,8 +1032,8 @@ int tui_run(const char *cfg_path) {
         return 1;
     }
 
-    static char out_buf[65536];
-    setvbuf(stdout, out_buf, _IOFBF, sizeof(out_buf));
+    char *out_buf = malloc(65536);
+    if (out_buf) setvbuf(stdout, out_buf, _IOFBF, 65536);
 
     signal(SIGWINCH, on_winch);
     signal(SIGINT, on_sigint);
@@ -1171,5 +1171,9 @@ int tui_run(const char *cfg_path) {
     }
 
     term_restore();
+    if (out_buf) {
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        free(out_buf);
+    }
     return 0;
 }

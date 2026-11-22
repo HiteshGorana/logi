@@ -1,6 +1,6 @@
 CC = clang
-CFLAGS = -std=c11 -Wall -Wextra -O2 -Isrc
-LDFLAGS = -framework IOKit -framework CoreFoundation -framework CoreGraphics -framework ApplicationServices -framework AppKit -framework QuartzCore -lobjc -lpthread
+CFLAGS = -std=c11 -Wall -Wextra -Os -Isrc
+LDFLAGS = -framework IOKit -framework CoreFoundation -framework CoreGraphics -framework ApplicationServices -lobjc -lpthread -Wl,-dead_strip
 
 BUILD_DIR = build
 SIGN_ID ?= Logid-C Dev
@@ -18,6 +18,7 @@ $(BUILD_DIR):
 
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDFLAGS)
+	strip -x $@
 	@if security find-identity -p codesigning | grep -q "$(SIGN_ID)"; then \
 		codesign --force --sign "$(SIGN_ID)" --identifier "$(BUNDLE_ID)" $@; \
 	fi

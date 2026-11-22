@@ -1,11 +1,10 @@
 #include "overlay.h"
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <dlfcn.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
-
-extern bool NSApplicationLoad(void);
 
 static id g_win = NULL;
 static bool g_visible = false;
@@ -39,7 +38,12 @@ static CGRect cg_to_appkit_rect(CGRect r) {
 
 static void ensure_window(void) {
     if (g_win) return;
-    NSApplicationLoad();
+    /* Lazy-load AppKit only on first snap-area drag so daemon startup stays tiny */
+    void *ak = dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY);
+    if (!ak) return;
+    typedef bool (*ns_app_load_fn)(void);
+    ns_app_load_fn fn_load = (ns_app_load_fn)dlsym(ak, "NSApplicationLoad");
+    if (fn_load) fn_load();
 
     Class cls_win = objc_getClass("NSWindow");
     Class cls_col = objc_getClass("NSColor");
