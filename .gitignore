@@ -1,4 +1,5 @@
 build/
+gui/.build/
 *.o
 logid
 .DS_Store
