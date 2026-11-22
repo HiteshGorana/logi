@@ -29,7 +29,7 @@ right = space_left
 # Available: mission_control, app_expose, space_left, space_right,
 #            browser_back, browser_forward, copy, paste, smartshift_toggle,
 #            volume_up, volume_down, volume_mute, media_play, media_next, media_prev, none
-mode_shift = smartshift_toggle
+mode_shift = mission_control
 back = browser_back
 forward = browser_forward
 middle = none
