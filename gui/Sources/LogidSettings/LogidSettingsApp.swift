@@ -97,16 +97,17 @@ struct PreferencesRootView: View {
                     .background(Color.primary.opacity(0.05), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("Open Daemon tab (⌘8)")
+                .help(store.live.daemonRunning ? "Running · click to manage or restart" : "Stopped · click to start")
 
                 if let bat = store.live.battery {
                     Divider().frame(height: 12)
                     Label("\(bat)%", systemImage: store.live.charging ? "battery.100.bolt" : "battery.75")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(bat <= 20 ? .red : .secondary)
+                        .foregroundStyle(.secondary)
+                        .help("Mouse battery: \(bat)%")
                 }
 
-                if !store.statusMessage.isEmpty {
+                if !store.hasUnsavedChanges && !store.statusMessage.isEmpty {
                     Divider().frame(height: 12)
                     Text(store.statusMessage)
                         .font(.caption)
@@ -116,18 +117,39 @@ struct PreferencesRootView: View {
 
                 Spacer()
 
-                Button("Reload") {
+                if store.hasUnsavedChanges {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 6, height: 6)
+                        Text("Unsaved changes")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.trailing, 4)
+                }
+
+                Button("Revert") {
                     store.load()
                     store.refreshLive()
-                    withAnimation { store.statusMessage = "Reloaded" }
+                    withAnimation { store.statusMessage = "Reverted" }
                 }
                 .keyboardShortcut("r", modifiers: .command)
+                .disabled(!store.hasUnsavedChanges)
 
-                Button("Save & Apply") {
-                    withAnimation { store.saveAndReload() }
+                if store.hasUnsavedChanges {
+                    Button("Save & Apply") {
+                        withAnimation { store.saveAndReload() }
+                    }
+                    .keyboardShortcut("s", modifiers: .command)
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    Button("Save & Apply") {}
+                        .keyboardShortcut("s", modifiers: .command)
+                        .buttonStyle(.bordered)
+                        .disabled(true)
+                        .opacity(0.6)
                 }
-                .keyboardShortcut("s", modifiers: .command)
-                .buttonStyle(.borderedProminent)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)

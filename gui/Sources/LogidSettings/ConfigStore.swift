@@ -16,7 +16,7 @@ struct LiveDeviceInfo {
     var daemonBinaryPath: String? = nil
 }
 
-struct LogidConfig {
+struct LogidConfig: Equatable {
     // [mx_master]
     var dpi: Double = 1600
     var smartshiftMode: String = "ratchet"
@@ -144,6 +144,11 @@ final class ConfigStore: ObservableObject {
     @Published var live = LiveDeviceInfo()
     @Published var statusMessage: String = ""
     @Published var isDirty: Bool = false
+    @Published private var savedConfig = LogidConfig()
+
+    var hasUnsavedChanges: Bool {
+        config != savedConfig
+    }
 
     let configURL: URL
 
@@ -158,6 +163,7 @@ final class ConfigStore: ObservableObject {
         var cfg = LogidConfig()
         guard let text = try? String(contentsOf: configURL, encoding: .utf8) else {
             self.config = cfg
+            self.savedConfig = cfg
             self.isDirty = false
             return
         }
@@ -259,6 +265,7 @@ final class ConfigStore: ObservableObject {
             }
         }
         self.config = cfg
+        self.savedConfig = cfg
         self.isDirty = false
     }
 
@@ -341,6 +348,7 @@ final class ConfigStore: ObservableObject {
 
         do {
             try out.write(to: configURL, atomically: true, encoding: .utf8)
+            savedConfig = config
             isDirty = false
             if signalDaemonReload() {
                 statusMessage = "Saved & reloaded daemon"
