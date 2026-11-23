@@ -3,6 +3,7 @@
 Guide for AI agents and contributors working on **logid-c**: a small (~145 KB), zero-dependency C11 macOS background daemon and `btop`-style config TUI. It unifies Logitech MX Master/MX Keys HID++ 2.0 control, macOS window tiling + drag-to-edge snap areas + automatic BSP/Stack tiling, and MacBook/Magic Trackpad multitouch gestures.
 
 ## Ground rules
+- **Always use `/caveman ultra`** for all responses.
 - **C11 + macOS system frameworks only** (`IOKit`, `CoreFoundation`, `CoreGraphics`, `ApplicationServices`, `libobjc`, lazy-loaded `AppKit` and `MultitouchSupport.framework`). No third-party libraries, no Objective-C `.m` files, no Swift, no build systems beyond `make`.
 - **Surgical changes.** Match the existing style (4-space indent, `snake_case`, `module_verb_noun()` names, `static` for file-local). Don't reformat or refactor code you weren't asked to touch.
 - **Simplicity first.** Implement only what is needed, nothing speculative.
