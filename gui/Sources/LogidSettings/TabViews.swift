@@ -51,6 +51,171 @@ struct SettingsIconBadge: View {
     }
 }
 
+struct BatteryStatusBadge: View {
+    let level: Int?
+    let charging: Bool
+
+    var body: some View {
+        if let bat = level {
+            let hasReading = bat > 0
+            let isLow = !charging && hasReading && bat <= 20
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: charging ? "battery.100.bolt" : (isLow ? "battery.25" : "battery.75"))
+                    .font(.callout)
+                if charging {
+                    Text(hasReading ? "\(bat)% · Charging" : "Charging")
+                        .font(.callout.monospacedDigit())
+                } else if hasReading {
+                    Text("\(bat)%")
+                        .font(.callout.monospacedDigit())
+                    if isLow {
+                        Text("· Low battery")
+                            .font(.caption.weight(.medium))
+                    }
+                } else {
+                    Text("—")
+                        .font(.callout)
+                }
+            }
+            .foregroundStyle(charging ? Color.green : (isLow ? Color.red : Color.secondary))
+        }
+    }
+}
+
+struct DeviceHeaderCard: View {
+    let symbol: String
+    let tint: Color
+    let name: String
+    let transport: String
+    let connected: Bool
+    let battery: Int?
+    let charging: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsIconBadge(symbol: symbol, color: connected ? tint : .gray)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(name)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(connected ? .primary : .secondary)
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(connected ? Color.green : Color.secondary.opacity(0.45))
+                            .frame(width: 6, height: 6)
+                        Text(connected ? (transport.isEmpty ? "Connected" : "Connected · \(transport)") : "Disconnected")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(connected ? .primary : .secondary)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+                Text("HID++ 2.0")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            BatteryStatusBadge(level: battery, charging: charging)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+struct SharedSliderRow: View {
+    let title: String
+    let subtitle: String?
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let minLabel: String
+    let maxLabel: String
+    let unit: String
+    let defaultValue: Double
+    let format: (Double) -> String
+    let parse: (String) -> Double?
+
+    @State private var textValue: String = ""
+    @FocusState private var isFocused: Bool
+
+    private var isModified: Bool { abs(value - defaultValue) > 0.001 }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .regular))
+                    if isModified {
+                        Button("Reset") {
+                            value = defaultValue
+                            textValue = format(defaultValue)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                    }
+                }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            HStack(spacing: 10) {
+                VStack(spacing: 2) {
+                    Slider(value: $value, in: range)
+                        .tint(.accentColor)
+                        .frame(minWidth: 160, maxWidth: 180)
+                    HStack {
+                        Text(minLabel)
+                        Spacer()
+                        Text(maxLabel)
+                    }
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 160, maxWidth: 180)
+                }
+                HStack(spacing: 4) {
+                    TextField("", text: $textValue)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
+                        .multilineTextAlignment(.trailing)
+                        .focused($isFocused)
+                        .onSubmit { commit() }
+                        .onExitCommand {
+                            textValue = format(value)
+                            isFocused = false
+                        }
+                    if !unit.isEmpty {
+                        Text(unit)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(width: unit.isEmpty ? 54 : 80)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(isFocused ? Color.accentColor : Color.secondary.opacity(0.28), lineWidth: 1))
+            }
+        }
+        .onAppear { textValue = format(value) }
+        .onChange(of: value) { v in if !isFocused { textValue = format(v) } }
+        .onChange(of: isFocused) { focused in if !focused { commit() } }
+    }
+
+    private func commit() {
+        if let parsed = parse(textValue.trimmingCharacters(in: .whitespaces)) {
+            let clamped = min(max(parsed, range.lowerBound), range.upperBound)
+            value = clamped
+            textValue = format(clamped)
+        } else {
+            textValue = format(value)
+        }
+    }
+}
+
 // MARK: - 1. Mouse Tab
 struct MouseTabView: View {
     private enum FocusField: Hashable {
@@ -150,20 +315,7 @@ struct MouseTabView: View {
                     }
                     Spacer()
 
-                    if let bat = store.live.battery {
-                        let critical = bat <= 20
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Image(systemName: store.live.charging ? "battery.100.bolt" : (critical ? "battery.25" : "battery.75"))
-                                .font(.callout)
-                            Text("\(bat)%")
-                                .font(.callout.monospacedDigit())
-                            if critical {
-                                Text("· Low battery")
-                                    .font(.caption.weight(.medium))
-                            }
-                        }
-                        .foregroundStyle(critical ? .red : .secondary)
-                    }
+                    BatteryStatusBadge(level: store.live.battery, charging: store.live.charging)
 
                     VStack(alignment: .trailing, spacing: 2) {
                         Button {
@@ -1467,6 +1619,18 @@ struct ButtonsTabView: View {
 
     var body: some View {
         Form {
+            Section {
+                DeviceHeaderCard(
+                    symbol: "computermouse.fill",
+                    tint: .blue,
+                    name: store.live.name,
+                    transport: store.live.transport,
+                    connected: isConnected,
+                    battery: store.live.battery,
+                    charging: store.live.charging
+                )
+            }
+
             Section {
                 ZStack {
                     // 1. Mouse body silhouette (behind leader lines so gesture line passes cleanly over body)
@@ -2963,6 +3127,31 @@ struct TrackpadTabView: View {
             }
             .opacity(isEnabled ? 1.0 : 0.50)
             .allowsHitTesting(isEnabled)
+            // MARK: Gesture Tester
+            Section {
+                HStack(spacing: 12) {
+                    Image(systemName: "hand.point.up.left.and.text")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Gesture Tester")
+                            .font(.system(size: 15, weight: .regular))
+                        Text("Perform any 3- or 4-finger gesture on your trackpad while the daemon is active to test bindings.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(store.live.daemonRunning ? "Live" : "Daemon off")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(store.live.daemonRunning ? Color.green : Color.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background((store.live.daemonRunning ? Color.green : Color.secondary).opacity(0.12), in: Capsule())
+                }
+                .padding(.vertical, 2)
+            }
+            .opacity(isEnabled ? 1.0 : 0.50)
         }
         .formStyle(.grouped)
         .focusable(false)
@@ -3392,7 +3581,7 @@ struct BSPTabView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                .opacity(isEnabled ? 1.0 : 0.48)
+                .opacity(isEnabled ? 1.0 : 0.60)
                 .allowsHitTesting(isEnabled)
 
                 HStack(alignment: .center, spacing: 12) {
@@ -3406,7 +3595,7 @@ struct BSPTabView: View {
                     Spacer()
                     ffmDropdown
                 }
-                .opacity(isEnabled ? 1.0 : 0.48)
+                .opacity(isEnabled ? 1.0 : 0.60)
                 .allowsHitTesting(isEnabled)
             } header: {
                 VStack(alignment: .leading, spacing: 2) {
@@ -3594,7 +3783,7 @@ struct BSPTabView: View {
                     .foregroundStyle(.secondary)
                     .tracking(0.6)
             }
-            .opacity(isEnabled ? 1.0 : 0.48)
+            .opacity(isEnabled ? 1.0 : 0.60)
             .allowsHitTesting(isEnabled)
 
             // MARK: Menu Bar & Hotkeys
@@ -4504,6 +4693,9 @@ struct DaemonTabView: View {
             }
         }
         .formStyle(.grouped)
+        .safeAreaInset(edge: .bottom) {
+            Color.clear.frame(height: 16)
+        }
         .onAppear {
             store.refreshDaemonStatus()
             refreshRuntimeInfo()

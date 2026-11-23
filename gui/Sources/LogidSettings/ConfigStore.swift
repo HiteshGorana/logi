@@ -138,6 +138,15 @@ enum ActionCatalog {
     ]
 }
 
+struct ConfigDiffItem: Identifiable {
+    let id: String
+    let tab: SettingsTab
+    let label: String
+    let oldValue: String
+    let newValue: String
+    let revert: () -> Void
+}
+
 @MainActor
 final class ConfigStore: ObservableObject {
     @Published var config = LogidConfig()
@@ -145,6 +154,129 @@ final class ConfigStore: ObservableObject {
     @Published var statusMessage: String = ""
     @Published var isDirty: Bool = false
     @Published private(set) var savedConfig = LogidConfig()
+    private var undoStack: [LogidConfig] = []
+    private var redoStack: [LogidConfig] = []
+    private var isApplyingUndoRedo: Bool = false
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    func recordUndoSnapshot(_ previous: LogidConfig) {
+        guard !isApplyingUndoRedo, previous != config else { return }
+        if undoStack.last != previous {
+            undoStack.append(previous)
+            if undoStack.count > 40 { undoStack.removeFirst() }
+            redoStack.removeAll()
+        }
+    }
+
+    func undo() {
+        guard let prev = undoStack.popLast() else { return }
+        isApplyingUndoRedo = true
+        redoStack.append(config)
+        config = prev
+        isApplyingUndoRedo = false
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        isApplyingUndoRedo = true
+        undoStack.append(config)
+        config = next
+        isApplyingUndoRedo = false
+    }
+
+    func unsavedDiffItems() -> [ConfigDiffItem] {
+        var items: [ConfigDiffItem] = []
+        let s = savedConfig
+        let c = config
+
+        if c.dpi != s.dpi {
+            items.append(ConfigDiffItem(id: "dpi", tab: .mouse, label: "Pointer Speed (DPI)", oldValue: "\(Int(s.dpi))", newValue: "\(Int(c.dpi))") { self.config.dpi = s.dpi })
+        }
+        if c.smartshiftMode != s.smartshiftMode {
+            items.append(ConfigDiffItem(id: "ss_mode", tab: .mouse, label: "SmartShift Mode", oldValue: s.smartshiftMode, newValue: c.smartshiftMode) { self.config.smartshiftMode = s.smartshiftMode })
+        }
+        if c.smartshiftThreshold != s.smartshiftThreshold {
+            items.append(ConfigDiffItem(id: "ss_thr", tab: .mouse, label: "Auto-Disengage", oldValue: "\(Int(s.smartshiftThreshold))", newValue: "\(Int(c.smartshiftThreshold))") { self.config.smartshiftThreshold = s.smartshiftThreshold })
+        }
+        if c.invertScroll != s.invertScroll {
+            items.append(ConfigDiffItem(id: "inv_scr", tab: .mouse, label: "Invert Scroll", oldValue: s.invertScroll ? "On" : "Off", newValue: c.invertScroll ? "On" : "Off") { self.config.invertScroll = s.invertScroll })
+        }
+        if c.thumbwheelMode != s.thumbwheelMode {
+            items.append(ConfigDiffItem(id: "thumb", tab: .mouse, label: "Thumb Wheel", oldValue: s.thumbwheelMode, newValue: c.thumbwheelMode) { self.config.thumbwheelMode = s.thumbwheelMode })
+        }
+        if c.gestureThreshold != s.gestureThreshold {
+            items.append(ConfigDiffItem(id: "g_thr", tab: .gestures, label: "Gesture Threshold", oldValue: "\(Int(s.gestureThreshold)) px", newValue: "\(Int(c.gestureThreshold)) px") { self.config.gestureThreshold = s.gestureThreshold })
+        }
+        if c.gestureClick != s.gestureClick {
+            items.append(ConfigDiffItem(id: "g_clk", tab: .gestures, label: "Gesture Click", oldValue: s.gestureClick, newValue: c.gestureClick) { self.config.gestureClick = s.gestureClick })
+        }
+        if c.gestureUp != s.gestureUp {
+            items.append(ConfigDiffItem(id: "g_up", tab: .gestures, label: "Gesture Up", oldValue: s.gestureUp, newValue: c.gestureUp) { self.config.gestureUp = s.gestureUp })
+        }
+        if c.gestureDown != s.gestureDown {
+            items.append(ConfigDiffItem(id: "g_dn", tab: .gestures, label: "Gesture Down", oldValue: s.gestureDown, newValue: c.gestureDown) { self.config.gestureDown = s.gestureDown })
+        }
+        if c.gestureLeft != s.gestureLeft {
+            items.append(ConfigDiffItem(id: "g_lt", tab: .gestures, label: "Gesture Left", oldValue: s.gestureLeft, newValue: c.gestureLeft) { self.config.gestureLeft = s.gestureLeft })
+        }
+        if c.gestureRight != s.gestureRight {
+            items.append(ConfigDiffItem(id: "g_rt", tab: .gestures, label: "Gesture Right", oldValue: s.gestureRight, newValue: c.gestureRight) { self.config.gestureRight = s.gestureRight })
+        }
+        if c.btnMiddle != s.btnMiddle {
+            items.append(ConfigDiffItem(id: "b_mid", tab: .buttons, label: "Middle Click", oldValue: s.btnMiddle, newValue: c.btnMiddle) { self.config.btnMiddle = s.btnMiddle })
+        }
+        if c.btnBack != s.btnBack {
+            items.append(ConfigDiffItem(id: "b_bk", tab: .buttons, label: "Back Button", oldValue: s.btnBack, newValue: c.btnBack) { self.config.btnBack = s.btnBack })
+        }
+        if c.btnForward != s.btnForward {
+            items.append(ConfigDiffItem(id: "b_fw", tab: .buttons, label: "Forward Button", oldValue: s.btnForward, newValue: c.btnForward) { self.config.btnForward = s.btnForward })
+        }
+        if c.btnModeShift != s.btnModeShift {
+            items.append(ConfigDiffItem(id: "b_ms", tab: .buttons, label: "Mode Shift", oldValue: s.btnModeShift, newValue: c.btnModeShift) { self.config.btnModeShift = s.btnModeShift })
+        }
+        if c.fnLock != s.fnLock {
+            items.append(ConfigDiffItem(id: "kb_fn", tab: .keyboard, label: "Fn Lock", oldValue: s.fnLock ? "On" : "Off", newValue: c.fnLock ? "On" : "Off") { self.config.fnLock = s.fnLock })
+        }
+        if c.backlight != s.backlight {
+            items.append(ConfigDiffItem(id: "kb_bl", tab: .keyboard, label: "Backlight", oldValue: s.backlight ? "On" : "Off", newValue: c.backlight ? "On" : "Off") { self.config.backlight = s.backlight })
+        }
+        if c.backlightLevel != s.backlightLevel {
+            items.append(ConfigDiffItem(id: "kb_lvl", tab: .keyboard, label: "Backlight Level", oldValue: "\(s.backlightLevel)", newValue: "\(c.backlightLevel)") { self.config.backlightLevel = s.backlightLevel })
+        }
+        if c.osLayout != s.osLayout {
+            items.append(ConfigDiffItem(id: "kb_os", tab: .keyboard, label: "Host OS Layout", oldValue: "\(s.osLayout)", newValue: "\(c.osLayout)") { self.config.osLayout = s.osLayout })
+        }
+        if c.trackpadEnabled != s.trackpadEnabled {
+            items.append(ConfigDiffItem(id: "tp_en", tab: .trackpad, label: "Trackpad Gestures", oldValue: s.trackpadEnabled ? "On" : "Off", newValue: c.trackpadEnabled ? "On" : "Off") { self.config.trackpadEnabled = s.trackpadEnabled })
+        }
+        if c.trackpadGestures != s.trackpadGestures {
+            items.append(ConfigDiffItem(id: "tp_map", tab: .trackpad, label: "Trackpad Bindings", oldValue: "\(s.trackpadGestures.count) set", newValue: "\(c.trackpadGestures.count) set") { self.config.trackpadGestures = s.trackpadGestures })
+        }
+        if c.tilingEnabled != s.tilingEnabled {
+            items.append(ConfigDiffItem(id: "ti_en", tab: .tiling, label: "Window Tiling", oldValue: s.tilingEnabled ? "On" : "Off", newValue: c.tilingEnabled ? "On" : "Off") { self.config.tilingEnabled = s.tilingEnabled })
+        }
+        if c.tilingGap != s.tilingGap {
+            items.append(ConfigDiffItem(id: "ti_gap", tab: .tiling, label: "Tiling Gap", oldValue: "\(s.tilingGap) px", newValue: "\(c.tilingGap) px") { self.config.tilingGap = s.tilingGap })
+        }
+        if c.bspEnabled != s.bspEnabled {
+            items.append(ConfigDiffItem(id: "bsp_en", tab: .bsp, label: "Auto BSP Tiling", oldValue: s.bspEnabled ? "On" : "Off", newValue: c.bspEnabled ? "On" : "Off") { self.config.bspEnabled = s.bspEnabled })
+        }
+        if c.bspLayout != s.bspLayout {
+            items.append(ConfigDiffItem(id: "bsp_lay", tab: .bsp, label: "BSP Layout", oldValue: s.bspLayout, newValue: c.bspLayout) { self.config.bspLayout = s.bspLayout })
+        }
+        if c.bspGap != s.bspGap {
+            items.append(ConfigDiffItem(id: "bsp_gap", tab: .bsp, label: "BSP Gap", oldValue: "\(s.bspGap) px", newValue: "\(c.bspGap) px") { self.config.bspGap = s.bspGap })
+        }
+        if abs(c.bspSplitRatio - s.bspSplitRatio) > 0.001 {
+            items.append(ConfigDiffItem(id: "bsp_rat", tab: .bsp, label: "Split Ratio", oldValue: String(format: "%.2f", s.bspSplitRatio), newValue: String(format: "%.2f", c.bspSplitRatio)) { self.config.bspSplitRatio = s.bspSplitRatio })
+        }
+        if c.menubarEnabled != s.menubarEnabled {
+            items.append(ConfigDiffItem(id: "mb_en", tab: .daemon, label: "Menu Bar Icon", oldValue: s.menubarEnabled ? "On" : "Off", newValue: c.menubarEnabled ? "On" : "Off") { self.config.menubarEnabled = s.menubarEnabled })
+        }
+        return items
+    }
 
     var hasUnsavedChanges: Bool {
         config != savedConfig

@@ -77,16 +77,66 @@ private struct TabBarPillButtonStyle: ButtonStyle {
 }
 
 struct PreferencesRootView: View {
+    private struct SearchEntry: Identifiable {
+        let id: String
+        let title: String
+        let keywords: String
+        let tab: SettingsTab
+    }
+
+    private static let searchCatalog: [SearchEntry] = [
+        SearchEntry(id: "dpi", title: "Pointer Speed (DPI)", keywords: "mouse dpi speed sensitivity", tab: .mouse),
+        SearchEntry(id: "smartshift", title: "SmartShift Wheel Mode", keywords: "mouse ratchet freespin scroll wheel", tab: .mouse),
+        SearchEntry(id: "disengage", title: "Auto-Disengage Threshold", keywords: "mouse smartshift threshold", tab: .mouse),
+        SearchEntry(id: "thumb", title: "Thumb Wheel Action", keywords: "mouse thumb volume horizontal", tab: .mouse),
+        SearchEntry(id: "gestures", title: "Thumb Button Gestures", keywords: "swipe up down left right mission control spaces", tab: .gestures),
+        SearchEntry(id: "g_thresh", title: "Gesture Swipe Threshold", keywords: "gestures px sensitivity", tab: .gestures),
+        SearchEntry(id: "buttons", title: "Mouse Button Remapping", keywords: "middle back forward mode shift", tab: .buttons),
+        SearchEntry(id: "kb_fn", title: "Fn Lock & Host OS Layout", keywords: "keyboard mx keys macos windows", tab: .keyboard),
+        SearchEntry(id: "kb_bl", title: "Keyboard Backlight", keywords: "keyboard brightness level", tab: .keyboard),
+        SearchEntry(id: "kb_dis", title: "Disable Keys", keywords: "keyboard caps lock insert", tab: .keyboard),
+        SearchEntry(id: "tp_en", title: "Trackpad Multitouch Gestures", keywords: "trackpad three four finger click tap swipe tiptap", tab: .trackpad),
+        SearchEntry(id: "tiling", title: "Window Tiling & Snap Areas", keywords: "tiling snap drag edge shortcuts", tab: .tiling),
+        SearchEntry(id: "bsp", title: "Automatic BSP / Stack Tiling", keywords: "bsp yabai skhd split ratio padding gap float apps", tab: .bsp),
+        SearchEntry(id: "daemon", title: "Daemon Status & Permissions", keywords: "daemon restart stop launchagent accessibility input monitoring logs", tab: .daemon),
+    ]
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("dismissedFirstRunChecklist") private var dismissedChecklist: Bool = false
     @StateObject private var store = ConfigStore()
     @State private var selectedTab: SettingsTab = .mouse
     @State private var hoveredTab: SettingsTab? = nil
     @FocusState private var focusedTab: SettingsTab?
+    @FocusState private var searchFocused: Bool
     @State private var showSavedCheck: Bool = false
     @State private var savedFadeToken: Int = 0
     @State private var permissionsMissing: Bool = false
     @State private var isApplying: Bool = false
     @State private var daemonPID: String? = nil
     @State private var daemonUptime: String? = nil
+    @State private var showDiffPopover: Bool = false
+    @State private var showSearchBar: Bool = false
+    @State private var searchQuery: String = ""
+    @State private var highlightedSetting: String? = nil
+    @State private var lastConfigSnapshot: LogidConfig = LogidConfig()
+
+    private var smoothAnim: Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.15)
+    }
+
+    private var filteredSearchResults: [SearchEntry] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return Array(Self.searchCatalog.prefix(6)) }
+        return Self.searchCatalog.filter {
+            $0.title.lowercased().contains(q) || $0.keywords.lowercased().contains(q) || $0.tab.title.lowercased().contains(q)
+        }
+    }
+
+    private var showChecklistBanner: Bool {
+        guard !dismissedChecklist else { return false }
+        let hasDevice = store.live.name != "No device detected"
+        return !hasDevice || permissionsMissing || !store.live.daemonInstalled
+    }
 
     private var isErrorStatus: Bool {
         let lower = store.statusMessage.lowercased()
@@ -195,22 +245,147 @@ struct PreferencesRootView: View {
                 .fill(Color(nsColor: .separatorColor))
                 .frame(height: 1)
 
-            // Active Tab Content (Native Inset Grouped Form)
-            Group {
-                switch selectedTab {
-                case .mouse:    MouseTabView(store: store)
-                case .gestures: GesturesTabView(store: store)
-                case .buttons:  ButtonsTabView(store: store, onOpenGestures: {
-                    withAnimation(.easeInOut(duration: 0.14)) { selectedTab = .gestures }
-                })
-                case .keyboard: KeyboardTabView(store: store)
-                case .tiling:   TilingTabView(store: store)
-                case .trackpad: TrackpadTabView(store: store)
-                case .bsp:      BSPTabView(store: store)
-                case .daemon:   DaemonTabView(store: store)
+            // ⌘F Quick Search Bar
+            if showSearchBar {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        TextField("Search settings…", text: $searchQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .focused($searchFocused)
+                            .onSubmit {
+                                if let first = filteredSearchResults.first {
+                                    jumpToSearchResult(first)
+                                }
+                            }
+                            .onExitCommand {
+                                withAnimation(smoothAnim) {
+                                    showSearchBar = false
+                                    searchQuery = ""
+                                }
+                            }
+                        Button {
+                            withAnimation(smoothAnim) {
+                                showSearchBar = false
+                                searchQuery = ""
+                            }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(Color.accentColor.opacity(0.45), lineWidth: 1)
+                    )
+
+                    if !filteredSearchResults.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(filteredSearchResults) { entry in
+                                    Button {
+                                        jumpToSearchResult(entry)
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: entry.tab.symbol)
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(Color.accentColor)
+                                            Text(entry.title)
+                                                .font(.system(size: 11.5, weight: .medium))
+                                            Text("· \(entry.tab.title)")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Color.primary.opacity(0.06), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(.bar)
+                Divider()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // First-run checklist banner
+            if showChecklistBanner {
+                HStack(spacing: 12) {
+                    Text("Setup:")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    checklistChip(done: store.live.name != "No device detected", label: "Device", target: .mouse)
+                    checklistChip(done: !permissionsMissing, label: "Permissions", target: .daemon)
+                    checklistChip(done: store.live.daemonInstalled, label: "Launch at login", target: .daemon)
+                    Spacer()
+                    Button("Dismiss") {
+                        withAnimation(smoothAnim) { dismissedChecklist = true }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.06))
+                Divider()
+            }
+
+            if let hit = highlightedSetting {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkle.magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.accentColor)
+                    Text("Jumped to \(hit)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 5)
+                .background(Color.accentColor.opacity(0.10))
+                .transition(.opacity)
+            }
+
+            // Active Tab Content (Native Inset Grouped Form) + Bottom Scroll Fade
+            ZStack(alignment: .bottom) {
+                Group {
+                    switch selectedTab {
+                    case .mouse:    MouseTabView(store: store)
+                    case .gestures: GesturesTabView(store: store)
+                    case .buttons:  ButtonsTabView(store: store, onOpenGestures: {
+                        withAnimation(smoothAnim) { selectedTab = .gestures }
+                    })
+                    case .keyboard: KeyboardTabView(store: store)
+                    case .tiling:   TilingTabView(store: store)
+                    case .trackpad: TrackpadTabView(store: store)
+                    case .bsp:      BSPTabView(store: store)
+                    case .daemon:   DaemonTabView(store: store)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // Subtle bottom scroll fade
+                LinearGradient(
+                    colors: [Color(nsColor: .windowBackgroundColor).opacity(0), Color(nsColor: .windowBackgroundColor).opacity(0.65)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 14)
+                .allowsHitTesting(false)
+            }
 
             Divider()
 
@@ -258,6 +433,10 @@ struct PreferencesRootView: View {
 
                 if let bat = store.live.battery {
                     let hasRealReading = bat > 0
+                    let shortName = store.live.name
+                        .replacingOccurrences(of: "Logitech ", with: "")
+                        .replacingOccurrences(of: "Wireless Mouse ", with: "")
+                        .trimmingCharacters(in: .whitespaces)
                     let batLabel = hasRealReading ? "\(bat)%" : (store.live.charging ? "Charging" : "—")
                     let batTooltip: String = {
                         let levelPart = hasRealReading ? "\(bat)%" : "Unknown"
@@ -265,10 +444,18 @@ struct PreferencesRootView: View {
                         return "\(store.live.name) · \(levelPart)\(chargePart)"
                     }()
                     Divider().frame(height: 14)
-                    Label(batLabel, systemImage: store.live.charging ? "battery.100.bolt" : "battery.75")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .help(batTooltip)
+                    HStack(spacing: 4) {
+                        if !shortName.isEmpty && shortName != "No device detected" {
+                            Text(shortName)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Label(batLabel, systemImage: store.live.charging ? "battery.100.bolt" : "battery.75")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(store.live.charging ? Color.green : Color.secondary)
+                    }
+                    .help(batTooltip)
                 }
 
                 if isErrorStatus && !store.statusMessage.isEmpty {
@@ -307,15 +494,26 @@ struct PreferencesRootView: View {
 
                 if selectedTab != .daemon {
                     if store.hasUnsavedChanges {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(Color.accentColor)
-                                .frame(width: 6, height: 6)
-                            Text("Unsaved changes")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        Button {
+                            showDiffPopover.toggle()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(Color.accentColor)
+                                    .frame(width: 6, height: 6)
+                                Text("Unsaved changes")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.trailing, 2)
+                        .buttonStyle(.plain)
+                        .help("Click to review or revert individual changes")
+                        .popover(isPresented: $showDiffPopover, arrowEdge: .top) {
+                            diffPopoverContent
+                        }
                     }
 
                     Button {
@@ -395,13 +593,47 @@ struct PreferencesRootView: View {
             .background(.bar)
         }
         .frame(width: 716, height: 595)
+        .background(
+            Group {
+                Button("") {
+                    withAnimation(smoothAnim) {
+                        showSearchBar.toggle()
+                        if showSearchBar { searchFocused = true }
+                    }
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+
+                Button("") {
+                    withAnimation(smoothAnim) { store.undo() }
+                }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!store.canUndo)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+
+                Button("") {
+                    withAnimation(smoothAnim) { store.redo() }
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!store.canRedo)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+            }
+        )
         .onAppear {
+            lastConfigSnapshot = store.config
             refreshPermissionsState()
             refreshDaemonMeta()
             DispatchQueue.main.async {
                 NSApp.keyWindow?.initialFirstResponder = nil
                 NSApp.keyWindow?.makeFirstResponder(nil)
             }
+        }
+        .onChange(of: store.config) { newVal in
+            store.recordUndoSnapshot(lastConfigSnapshot)
+            lastConfigSnapshot = newVal
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermissionsState()
@@ -491,6 +723,91 @@ struct PreferencesRootView: View {
                 .padding(.vertical, 2)
             }
         }
+    }
+
+    private func jumpToSearchResult(_ entry: SearchEntry) {
+        withAnimation(smoothAnim) {
+            selectedTab = entry.tab
+            showSearchBar = false
+            searchQuery = ""
+            highlightedSetting = entry.title
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            if highlightedSetting == entry.title {
+                withAnimation(smoothAnim) { highlightedSetting = nil }
+            }
+        }
+    }
+
+    private func checklistChip(done: Bool, label: String, target: SettingsTab) -> some View {
+        Button {
+            withAnimation(smoothAnim) { selectedTab = target }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(done ? Color.green : Color.orange)
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(done ? .secondary : .primary)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var diffPopoverContent: some View {
+        let diffs = store.unsavedDiffItems()
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Unsaved Changes (\(diffs.count))")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                if !diffs.isEmpty {
+                    Button("Revert all") {
+                        store.load()
+                        showDiffPopover = false
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                }
+            }
+
+            if diffs.isEmpty {
+                Text("Modified shortcut or key mapping.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(diffs) { item in
+                            HStack(alignment: .center, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.label)
+                                        .font(.system(size: 12, weight: .medium))
+                                    Text("\(item.oldValue) → \(item.newValue)")
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Revert") {
+                                    withAnimation(smoothAnim) {
+                                        item.revert()
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Color.accentColor)
+                            }
+                            Divider().opacity(0.4)
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
     }
 }
 
