@@ -65,7 +65,9 @@ struct PreferencesRootView: View {
                 switch selectedTab {
                 case .mouse:    MouseTabView(store: store)
                 case .gestures: GesturesTabView(store: store)
-                case .buttons:  ButtonsTabView(store: store)
+                case .buttons:  ButtonsTabView(store: store, onOpenGestures: {
+                    withAnimation(.easeInOut(duration: 0.14)) { selectedTab = .gestures }
+                })
                 case .keyboard: KeyboardTabView(store: store)
                 case .tiling:   TilingTabView(store: store)
                 case .trackpad: TrackpadTabView(store: store)
@@ -204,6 +206,9 @@ struct PreferencesRootView: View {
 @main
 struct LogidSettingsApp: App {
     init() {
+        if CommandLine.arguments.contains("--self-test") {
+            exit(MouseDiagramGeometry.runSelfTest() ? 0 : 1)
+        }
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.applicationIconImage = Self.makeNativeMouseIcon()
         NSApplication.shared.activate(ignoringOtherApps: true)
