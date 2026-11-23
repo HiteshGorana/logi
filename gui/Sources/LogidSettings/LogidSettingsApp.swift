@@ -57,6 +57,8 @@ struct PreferencesRootView: View {
     @StateObject private var store = ConfigStore()
     @State private var selectedTab: SettingsTab = .mouse
     @State private var hoveredTab: SettingsTab? = nil
+    @State private var showSavedCheck: Bool = false
+    @State private var savedFadeToken: Int = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -109,7 +111,18 @@ struct PreferencesRootView: View {
                         .help("Mouse battery: \(bat)%")
                 }
 
-                if !store.hasUnsavedChanges && !store.statusMessage.isEmpty {
+                if !store.hasUnsavedChanges && showSavedCheck {
+                    Divider().frame(height: 12)
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                        Text("Saved")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .transition(.opacity)
+                } else if !store.hasUnsavedChanges && !store.statusMessage.isEmpty {
                     Divider().frame(height: 12)
                     Text(store.statusMessage)
                         .font(.caption)
@@ -134,14 +147,29 @@ struct PreferencesRootView: View {
                 Button("Revert") {
                     store.load()
                     store.refreshLive()
-                    withAnimation { store.statusMessage = "Reverted" }
+                    withAnimation {
+                        showSavedCheck = false
+                        store.statusMessage = "Reverted"
+                    }
                 }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(!store.hasUnsavedChanges)
 
                 if store.hasUnsavedChanges {
                     Button("Save & Apply") {
-                        withAnimation { store.saveAndReload() }
+                        withAnimation {
+                            store.saveAndReload()
+                            showSavedCheck = true
+                        }
+                        savedFadeToken += 1
+                        let token = savedFadeToken
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                            if savedFadeToken == token {
+                                withAnimation(.easeOut(duration: 0.35)) {
+                                    showSavedCheck = false
+                                }
+                            }
+                        }
                     }
                     .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
@@ -207,7 +235,8 @@ struct PreferencesRootView: View {
 struct LogidSettingsApp: App {
     init() {
         if CommandLine.arguments.contains("--self-test") {
-            exit(MouseDiagramGeometry.runSelfTest() ? 0 : 1)
+            let ok = MouseDiagramGeometry.runSelfTest() && ThumbPadGeometry.runSelfTest()
+            exit(ok ? 0 : 1)
         }
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.applicationIconImage = Self.makeNativeMouseIcon()
