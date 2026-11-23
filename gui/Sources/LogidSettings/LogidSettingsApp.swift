@@ -117,68 +117,55 @@ struct PreferencesRootView: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.caption)
                             .foregroundStyle(.green)
-                        Text("Saved")
+                        Text(store.statusMessage.isEmpty ? "Saved" : store.statusMessage)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                     .transition(.opacity)
-                } else if !store.hasUnsavedChanges && !store.statusMessage.isEmpty {
-                    Divider().frame(height: 12)
-                    Text(store.statusMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
 
                 Spacer()
 
-                if store.hasUnsavedChanges {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(Color.orange)
-                            .frame(width: 6, height: 6)
-                        Text("Unsaved changes")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.trailing, 4)
-                }
-
-                Button("Revert") {
-                    store.load()
-                    store.refreshLive()
-                    withAnimation {
-                        showSavedCheck = false
-                        store.statusMessage = "Reverted"
-                    }
-                }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(!store.hasUnsavedChanges)
-
-                if store.hasUnsavedChanges {
-                    Button("Save & Apply") {
-                        withAnimation {
-                            store.saveAndReload()
-                            showSavedCheck = true
+                if selectedTab != .daemon || store.hasUnsavedChanges {
+                    if store.hasUnsavedChanges {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 6, height: 6)
+                            Text("Unsaved changes")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        savedFadeToken += 1
-                        let token = savedFadeToken
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                            if savedFadeToken == token {
-                                withAnimation(.easeOut(duration: 0.35)) {
-                                    showSavedCheck = false
-                                }
+                        .padding(.trailing, 4)
+                    }
+
+                    Button("Revert") {
+                        store.load()
+                        store.refreshLive()
+                        withAnimation {
+                            showSavedCheck = false
+                            store.statusMessage = "Reverted"
+                        }
+                    }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(!store.hasUnsavedChanges)
+
+                    if store.hasUnsavedChanges {
+                        Button("Save & Apply") {
+                            withAnimation {
+                                store.saveAndReload()
                             }
                         }
-                    }
-                    .keyboardShortcut("s", modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                } else {
-                    Button("Save & Apply") {}
                         .keyboardShortcut("s", modifiers: .command)
-                        .buttonStyle(.bordered)
-                        .disabled(true)
-                        .opacity(0.6)
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Save & Apply") {}
+                            .keyboardShortcut("s", modifiers: .command)
+                            .buttonStyle(.bordered)
+                            .disabled(true)
+                            .opacity(0.6)
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -195,6 +182,19 @@ struct PreferencesRootView: View {
         .onChange(of: selectedTab) { _ in
             DispatchQueue.main.async {
                 NSApp.keyWindow?.makeFirstResponder(nil)
+            }
+        }
+        .onChange(of: store.statusMessage) { msg in
+            guard !msg.isEmpty else { return }
+            withAnimation { showSavedCheck = true }
+            savedFadeToken += 1
+            let token = savedFadeToken
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                if savedFadeToken == token {
+                    withAnimation(.easeOut(duration: 0.35)) {
+                        showSavedCheck = false
+                    }
+                }
             }
         }
         .navigationTitle("")
