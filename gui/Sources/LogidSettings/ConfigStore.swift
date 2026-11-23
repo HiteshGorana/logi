@@ -144,10 +144,65 @@ final class ConfigStore: ObservableObject {
     @Published var live = LiveDeviceInfo()
     @Published var statusMessage: String = ""
     @Published var isDirty: Bool = false
-    @Published private var savedConfig = LogidConfig()
+    @Published private(set) var savedConfig = LogidConfig()
 
     var hasUnsavedChanges: Bool {
         config != savedConfig
+    }
+
+    func hasUnsavedChanges(for tab: SettingsTab) -> Bool {
+        switch tab {
+        case .mouse:
+            return config.dpi != savedConfig.dpi ||
+                config.smartshiftMode != savedConfig.smartshiftMode ||
+                config.smartshiftThreshold != savedConfig.smartshiftThreshold ||
+                config.smartshiftTorque != savedConfig.smartshiftTorque ||
+                config.hires != savedConfig.hires ||
+                config.invertScroll != savedConfig.invertScroll ||
+                config.invertThumbwheel != savedConfig.invertThumbwheel ||
+                config.thumbwheelMode != savedConfig.thumbwheelMode
+        case .gestures:
+            return config.gestureThreshold != savedConfig.gestureThreshold ||
+                config.gestureClick != savedConfig.gestureClick ||
+                config.gestureUp != savedConfig.gestureUp ||
+                config.gestureDown != savedConfig.gestureDown ||
+                config.gestureLeft != savedConfig.gestureLeft ||
+                config.gestureRight != savedConfig.gestureRight
+        case .buttons:
+            return config.btnModeShift != savedConfig.btnModeShift ||
+                config.btnBack != savedConfig.btnBack ||
+                config.btnForward != savedConfig.btnForward ||
+                config.btnMiddle != savedConfig.btnMiddle
+        case .keyboard:
+            return config.fnLock != savedConfig.fnLock ||
+                config.backlight != savedConfig.backlight ||
+                config.backlightLevel != savedConfig.backlightLevel ||
+                config.osLayout != savedConfig.osLayout ||
+                config.disableKeysMask != savedConfig.disableKeysMask ||
+                config.mxKeysRemap != savedConfig.mxKeysRemap
+        case .trackpad:
+            return config.trackpadEnabled != savedConfig.trackpadEnabled ||
+                config.trackpadGestures != savedConfig.trackpadGestures
+        case .tiling:
+            return config.tilingEnabled != savedConfig.tilingEnabled ||
+                config.tilingSnapAreas != savedConfig.tilingSnapAreas ||
+                config.tilingGap != savedConfig.tilingGap ||
+                config.tileShortcuts != savedConfig.tileShortcuts
+        case .bsp:
+            return config.bspEnabled != savedConfig.bspEnabled ||
+                config.bspLayout != savedConfig.bspLayout ||
+                config.bspFFM != savedConfig.bspFFM ||
+                config.bspTopPad != savedConfig.bspTopPad ||
+                config.bspBottomPad != savedConfig.bspBottomPad ||
+                config.bspLeftPad != savedConfig.bspLeftPad ||
+                config.bspRightPad != savedConfig.bspRightPad ||
+                config.bspGap != savedConfig.bspGap ||
+                config.bspSplitRatio != savedConfig.bspSplitRatio ||
+                config.bspFloatApps != savedConfig.bspFloatApps ||
+                config.bspShortcuts != savedConfig.bspShortcuts
+        case .daemon:
+            return config.menubarEnabled != savedConfig.menubarEnabled
+        }
     }
 
     let configURL: URL
