@@ -5,7 +5,9 @@
 #include <IOKit/hidsystem/ev_keymap.h>
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 /* macOS virtual keycodes (HIToolbox/Events.h) */
@@ -37,6 +39,7 @@ action_kind_t action_parse(const char *name) {
     if (strcasecmp(name, "media_next") == 0)       return ACTION_MEDIA_NEXT;
     if (strcasecmp(name, "media_prev") == 0)       return ACTION_MEDIA_PREV;
     if (strcasecmp(name, "middle_click") == 0)     return ACTION_MIDDLE_CLICK;
+    if (strcasecmp(name, "launchpad") == 0)        return ACTION_LAUNCHPAD;
     return ACTION_NONE;
 }
 
@@ -59,6 +62,7 @@ const char *action_name(action_kind_t action) {
         case ACTION_MEDIA_NEXT:        return "media_next";
         case ACTION_MEDIA_PREV:        return "media_prev";
         case ACTION_MIDDLE_CLICK:      return "middle_click";
+        case ACTION_LAUNCHPAD:         return "launchpad";
         case ACTION_NONE:
         default:                       return "none";
     }
@@ -229,9 +233,27 @@ void inject_action(action_kind_t action) {
             if (up) CFRelease(up);
             break;
         }
+        case ACTION_LAUNCHPAD:
+            inject_shell_command("open -a Launchpad");
+            break;
         case ACTION_SMARTSHIFT_TOGGLE:
         case ACTION_NONE:
         default:
             break;
+    }
+}
+
+void inject_shell_command(const char *cmd) {
+    if (!cmd || !*cmd) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() == 0) {
+            setsid();
+            execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    } else if (pid > 0) {
+        waitpid(pid, NULL, 0);
     }
 }

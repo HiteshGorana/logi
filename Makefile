@@ -33,7 +33,7 @@ $(TARGET): $(OBJS)
 		codesign --force --sign "$(SIGN_ID)" --identifier "$(BUNDLE_ID)" $@; \
 	fi
 
-$(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
+$(BUILD_DIR)/%.o: src/%.c $(wildcard src/*.h) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 install: $(TARGET)

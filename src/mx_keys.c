@@ -1,19 +1,20 @@
 #include "mx_keys.h"
 #include "hidpp.h"
 
-bool mx_keys_set_fn_lock(hid_endpoint_t *ep, uint8_t dev_idx, bool fn_inverted) {
+bool mx_keys_set_fn_lock(hid_endpoint_t *ep, uint8_t dev_idx, bool fn_lock) {
     uint8_t feat_idx = 0;
 
-    /* 0x40A3 (K375s / MX Keys / MX Keys S): func 0x01 setGlobalFnInversion(host=0xFF, state) */
+    /* 0x40A3 (K375s / MX Keys / MX Keys S): func 0x01 setGlobalFnInversion(host=0xFF, state)
+       state=0x00 -> standard F1-F12 (Fn Lock ON); state=0x01 -> media/special keys (Fn Lock OFF). */
     if (hidpp_get_feature_index(ep, dev_idx, FEAT_K375S_FN_INVERSION, &feat_idx)) {
-        uint8_t params[2] = {0xFF, fn_inverted ? 0x01 : 0x00};
+        uint8_t params[2] = {0xFF, fn_lock ? 0x00 : 0x01};
         return hidpp20_request(ep, dev_idx, feat_idx, 0x01, params, 2, NULL, 0);
     }
 
     /* 0x40A2 (NewFnInversion) or 0x40A0 (FnInversion): func 0x01 setGlobalFnInversion(state) */
     if (hidpp_get_feature_index(ep, dev_idx, FEAT_NEW_FN_INVERSION, &feat_idx) ||
         hidpp_get_feature_index(ep, dev_idx, FEAT_FN_INVERSION, &feat_idx)) {
-        uint8_t param = fn_inverted ? 0x01 : 0x00;
+        uint8_t param = fn_lock ? 0x00 : 0x01;
         return hidpp20_request(ep, dev_idx, feat_idx, 0x01, &param, 1, NULL, 0);
     }
     return false;

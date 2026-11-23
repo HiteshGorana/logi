@@ -14,6 +14,11 @@
 #define CID_MODE_SHIFT  0x00C4
 
 typedef struct {
+    uint16_t cid;
+    char action[128];
+} reprog_key_binding_t;
+
+typedef struct {
     hid_endpoint_t *ep;
     uint8_t dev_idx;
     uint8_t reprog_feat_idx;
@@ -23,8 +28,10 @@ typedef struct {
     int32_t dy;
     int32_t thumb_accum;
     uint16_t prev_cids[4];
-    uint16_t diverted_cids[8];
+    uint16_t diverted_cids[32];
     size_t diverted_count;
+    reprog_key_binding_t key_bindings[MAX_KEY_REMAPS];
+    size_t key_binding_count;
     bool thumb_diverted;
     logid_config_t cfg;
 } reprog_state_t;

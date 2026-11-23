@@ -33,6 +33,7 @@ struct LogidConfig {
     var backlightLevel: Int = 3
     var osLayout: Int = 0
     var disableKeysMask: Int = 0
+    var mxKeysRemap: [String: String] = [:]
 
     // [gestures]
     var gestureThreshold: Double = 50
@@ -116,6 +117,7 @@ struct LogidConfig {
 enum ActionCatalog {
     static let all: [(id: String, label: String)] = [
         ("none", "None"),
+        ("launchpad", "Launchpad"),
         ("mission_control", "Mission Control"),
         ("app_expose", "App Exposé"),
         ("space_left", "Space Left"),
@@ -204,6 +206,10 @@ final class ConfigStore: ObservableObject {
                 case "disable_keys_mask": cfg.disableKeysMask = Int(val.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? Int(val) ?? 0
                 default: break
                 }
+            case "mx_keys_remap":
+                if !val.isEmpty && val.lowercased() != "none" {
+                    cfg.mxKeysRemap[key] = val
+                }
             case "gestures":
                 switch key {
                 case "threshold": cfg.gestureThreshold = Double(Int(val) ?? 50)
@@ -279,6 +285,14 @@ final class ConfigStore: ObservableObject {
         out += "os_layout = \(c.osLayout)\n"
         out += String(format: "disable_keys_mask = 0x%02X\n\n", c.disableKeysMask)
 
+        if !c.mxKeysRemap.isEmpty {
+            out += "[mx_keys_remap]\n"
+            for (k, v) in c.mxKeysRemap.sorted(by: { $0.key < $1.key }) where !v.isEmpty && v != "none" {
+                out += "\(k) = \(v)\n"
+            }
+            out += "\n"
+        }
+
         out += "[gestures]\n"
         out += "threshold = \(Int(c.gestureThreshold))\n"
         out += "click = \(c.gestureClick)\n"
@@ -352,6 +366,16 @@ final class ConfigStore: ObservableObject {
             .appendingPathComponent("Library/LaunchAgents/com.logid-c.agent.plist")
     }
 
+    var logURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/logid-c.log")
+    }
+
+    var errLogURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/logid-c.err")
+    }
+
     func findDaemonBinary() -> String? {
         let exeDir = Bundle.main.executableURL?.deletingLastPathComponent().path ?? ""
         let candidates = [
@@ -411,9 +435,9 @@ final class ConfigStore: ObservableObject {
                 <false/>
             </dict>
             <key>StandardOutPath</key>
-            <string>/tmp/logid-c.log</string>
+            <string>\(logURL.path)</string>
             <key>StandardErrorPath</key>
-            <string>/tmp/logid-c.err</string>
+            <string>\(errLogURL.path)</string>
         </dict>
         </plist>
         """
@@ -444,13 +468,25 @@ final class ConfigStore: ObservableObject {
             _ = Self.runProcess("/bin/launchctl", args: ["start", "com.logid-c.agent"])
             statusMessage = "Daemon started"
         } else if let bin = findDaemonBinary() {
+            let logDir = logURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: logURL.path) {
+                FileManager.default.createFile(atPath: logURL.path, contents: nil)
+            }
+            if !FileManager.default.fileExists(atPath: errLogURL.path) {
+                FileManager.default.createFile(atPath: errLogURL.path, contents: nil)
+            }
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: bin)
             proc.arguments = ["--daemon"]
-            let logOut = FileHandle(forWritingAtPath: "/tmp/logid-c.log")
-            let logErr = FileHandle(forWritingAtPath: "/tmp/logid-c.err")
-            if let logOut { proc.standardOutput = logOut }
-            if let logErr { proc.standardError = logErr }
+            if let logOut = try? FileHandle(forWritingTo: logURL) {
+                logOut.seekToEndOfFile()
+                proc.standardOutput = logOut
+            }
+            if let logErr = try? FileHandle(forWritingTo: errLogURL) {
+                logErr.seekToEndOfFile()
+                proc.standardError = logErr
+            }
             try? proc.run()
             statusMessage = "Daemon started"
         } else {
@@ -469,9 +505,22 @@ final class ConfigStore: ObservableObject {
     }
 
     func restartDaemon() {
+        let oldPid: pid_t? = (try? String(contentsOfFile: "/tmp/logid-c.pid", encoding: .utf8))
+            .flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         stopDaemonProcess()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            self?.startDaemon()
+        statusMessage = "Restarting daemon…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            if let pid = oldPid {
+                for _ in 0..<40 {
+                    if kill(pid_t(pid), 0) != 0 { break }
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+            } else {
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            DispatchQueue.main.async {
+                self?.startDaemon()
+            }
         }
     }
 
@@ -495,80 +544,87 @@ final class ConfigStore: ObservableObject {
         }
     }
 
-    private func scheduleRefresh() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            self?.refreshLive()
-        }
-    }
-
-    func refreshLive() {
-        var info = LiveDeviceInfo()
+    func refreshDaemonStatus() {
+        var info = self.live
         info.daemonInstalled = FileManager.default.fileExists(atPath: plistURL.path)
         info.daemonBinaryPath = findDaemonBinary()
-
+        info.daemonRunning = false
         if let pidText = try? String(contentsOfFile: "/tmp/logid-c.pid", encoding: .utf8),
            let pid = Int32(pidText.trimmingCharacters(in: .whitespacesAndNewlines)),
            pid > 1, kill(pid, 0) == 0 {
             info.daemonRunning = true
         }
+        self.live = info
+    }
 
-        guard let bin = info.daemonBinaryPath else {
-            self.live = info
-            return
+    private func scheduleRefresh() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            self?.refreshDaemonStatus()
         }
+    }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: bin)
-        proc.arguments = ["--list"]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = Pipe()
-        try? proc.run()
-        proc.waitUntilExit()
+    func refreshLive() {
+        refreshDaemonStatus()
+        guard let bin = self.live.daemonBinaryPath else { return }
 
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        if let text = String(data: data, encoding: .utf8) {
-            for line in text.components(separatedBy: .newlines) {
-                if line.contains("[idx=") {
-                    let isKeyboard = line.contains("(Keyboard)")
-                    var devName = ""
-                    if let r = line.range(of: "] ") {
-                        let rest = String(line[r.upperBound...])
-                        if let paren = rest.firstIndex(of: "(") {
-                            devName = String(rest[..<paren]).trimmingCharacters(in: .whitespaces)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: bin)
+            proc.arguments = ["--list"]
+            let pipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = Pipe()
+            try? proc.run()
+            proc.waitUntilExit()
+
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let text = String(data: data, encoding: .utf8) ?? ""
+
+            DispatchQueue.main.async {
+                guard let self else { return }
+                var info = self.live
+                for line in text.components(separatedBy: .newlines) {
+                    if line.contains("[idx=") {
+                        let isKeyboard = line.contains("(Keyboard)")
+                        var devName = ""
+                        if let r = line.range(of: "] ") {
+                            let rest = String(line[r.upperBound...])
+                            if let paren = rest.firstIndex(of: "(") {
+                                devName = String(rest[..<paren]).trimmingCharacters(in: .whitespaces)
+                            }
                         }
-                    }
-                    var bat: Int? = nil
-                    var chg = false
-                    if let batRange = line.range(of: "Battery: ") {
-                        let after = line[batRange.upperBound...]
-                        let digits = after.prefix(while: { $0.isNumber })
-                        bat = Int(digits)
-                        chg = after.contains("charging")
-                    }
-                    var transport = ""
-                    if line.contains("Bluetooth") || line.contains("BLE") { transport = "BLE" }
-                    else if line.contains("Bolt") { transport = "Bolt" }
-                    else if line.contains("Unifying") { transport = "Unifying" }
-                    else if line.contains("USB") { transport = "USB" }
+                        var bat: Int? = nil
+                        var chg = false
+                        if let batRange = line.range(of: "Battery: ") {
+                            let after = line[batRange.upperBound...]
+                            let digits = after.prefix(while: { $0.isNumber })
+                            bat = Int(digits)
+                            chg = after.contains("charging")
+                        }
+                        var transport = ""
+                        if line.contains("Bluetooth") || line.contains("BLE") { transport = "BLE" }
+                        else if line.contains("Bolt") { transport = "Bolt" }
+                        else if line.contains("Unifying") { transport = "Unifying" }
+                        else if line.contains("USB") { transport = "USB" }
 
-                    if isKeyboard {
-                        if !devName.isEmpty { info.keyboardName = devName }
-                        info.keyboardBattery = bat
-                        info.keyboardCharging = chg
-                        info.keyboardTransport = transport
-                    } else {
-                        if !devName.isEmpty { info.name = devName }
-                        info.battery = bat
-                        info.charging = chg
-                        info.transport = transport
+                        if isKeyboard {
+                            if !devName.isEmpty { info.keyboardName = devName }
+                            info.keyboardBattery = bat
+                            info.keyboardCharging = chg
+                            info.keyboardTransport = transport
+                        } else {
+                            if !devName.isEmpty { info.name = devName }
+                            info.battery = bat
+                            info.charging = chg
+                            info.transport = transport
+                        }
+                    } else if line.contains("DPI:") {
+                        let digits = line.components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
+                        info.dpi = Int(digits)
                     }
-                } else if line.contains("DPI:") {
-                    let digits = line.components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
-                    info.dpi = Int(digits)
                 }
+                self.live = info
             }
         }
-        self.live = info
     }
 }

@@ -22,6 +22,7 @@ typedef enum {
     ACTION_MEDIA_NEXT,
     ACTION_MEDIA_PREV,
     ACTION_MIDDLE_CLICK,
+    ACTION_LAUNCHPAD,
     ACTION_COUNT,
 } action_kind_t;
 
@@ -34,5 +35,8 @@ const char *action_name(action_kind_t action);
 /* Execute a macOS action via CoreGraphics CGEventPost.
  * (ACTION_SMARTSHIFT_TOGGLE is handled at the device layer.) */
 void inject_action(action_kind_t action);
+
+/* Run a shell command asynchronously via /bin/sh -c (non-blocking, double-forked). */
+void inject_shell_command(const char *cmd);
 
 #endif /* INJECT_H */

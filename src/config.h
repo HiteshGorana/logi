@@ -9,6 +9,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define MAX_KEY_REMAPS 24
+
+typedef struct {
+    char key_name[32];
+    char action[128];
+} mx_key_remap_t;
+
 typedef struct {
     /* [mx_master] */
     bool has_dpi;
@@ -40,6 +47,10 @@ typedef struct {
 
     bool has_disable_keys;
     uint8_t disable_keys_mask;
+
+    /* [mx_keys_remap] */
+    mx_key_remap_t key_remaps[MAX_KEY_REMAPS];
+    size_t key_remap_count;
 
     /* [gestures] */
     int32_t gesture_threshold;

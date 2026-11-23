@@ -360,8 +360,36 @@ struct ButtonsTabView: View {
 }
 
 // MARK: - 4. Keyboard Tab
+struct MXKeySpec: Identifiable {
+    let id: String          // config key in [mx_keys_remap]
+    let shortLabel: String  // compact keycap label
+    let title: String       // full UI name
+    let isNumpad: Bool
+}
+
+private let mxKeysTopRow: [MXKeySpec] = [
+    MXKeySpec(id: "brightness_down", shortLabel: "F1",  title: "Brightness Down Key", isNumpad: false),
+    MXKeySpec(id: "brightness_up",   shortLabel: "F2",  title: "Brightness Up Key",   isNumpad: false),
+    MXKeySpec(id: "backlight_down",  shortLabel: "F3",  title: "Backlight Down Key",  isNumpad: false),
+    MXKeySpec(id: "backlight_up",    shortLabel: "F4",  title: "Backlight Up Key",    isNumpad: false),
+    MXKeySpec(id: "dictation",       shortLabel: "F5",  title: "Dictation Key",       isNumpad: false),
+    MXKeySpec(id: "emoji",           shortLabel: "F6",  title: "Emoji Key",           isNumpad: false),
+    MXKeySpec(id: "mic_mute",        shortLabel: "F7",  title: "Mic Mute Key",        isNumpad: false),
+    MXKeySpec(id: "prev_track",      shortLabel: "F8",  title: "Previous Track Key",  isNumpad: false),
+    MXKeySpec(id: "play_pause",      shortLabel: "F9",  title: "Play/Pause Key",      isNumpad: false),
+    MXKeySpec(id: "next_track",      shortLabel: "F10", title: "Next Track Key",      isNumpad: false),
+    MXKeySpec(id: "mute",            shortLabel: "F11", title: "Mute Key",            isNumpad: false),
+    MXKeySpec(id: "volume_down",     shortLabel: "F12", title: "Volume Down Key",     isNumpad: false),
+    MXKeySpec(id: "volume_up",       shortLabel: "Vol+",title: "Volume Up Key",       isNumpad: false),
+    MXKeySpec(id: "calculator",      shortLabel: "Calc",title: "Calculator Key",      isNumpad: true),
+    MXKeySpec(id: "screen_capture",  shortLabel: "Cap", title: "Screen Capture Key",  isNumpad: true),
+    MXKeySpec(id: "look_up",         shortLabel: "Find",title: "Look Up Key",         isNumpad: true),
+    MXKeySpec(id: "lock",            shortLabel: "Lock",title: "Lock Key",            isNumpad: true),
+]
+
 struct KeyboardTabView: View {
     @ObservedObject var store: ConfigStore
+    @State private var selectedKeyID: String = "mic_mute"
 
     private func disableKeyBinding(_ mask: Int) -> Binding<Bool> {
         Binding(
@@ -371,6 +399,102 @@ struct KeyboardTabView: View {
                 else { store.config.disableKeysMask &= ~mask }
             }
         )
+    }
+
+    private func actionMode(for keyID: String) -> String {
+        guard let val = store.config.mxKeysRemap[keyID], !val.isEmpty, val != "none" else {
+            return "native"
+        }
+        return val.hasPrefix("exec:") ? "exec" : val
+    }
+
+    private func actionIcon(for keyID: String) -> String? {
+        let mode = actionMode(for: keyID)
+        switch mode {
+        case "native": return nil
+        case "exec": return "terminal.fill"
+        case "launchpad": return "square.grid.3x3.fill"
+        case "mission_control": return "rectangle.3.group"
+        default: return "bolt.fill"
+        }
+    }
+
+    private func actionSummary(for keyID: String) -> String {
+        let mode = actionMode(for: keyID)
+        switch mode {
+        case "native": return "Native function"
+        case "exec": return "Run Shell Command"
+        default: return ActionCatalog.all.first(where: { $0.id == mode })?.label ?? mode
+        }
+    }
+
+    private func keyCap(_ key: MXKeySpec) -> some View {
+        let isSelected = selectedKeyID == key.id
+        let icon = actionIcon(for: key.id)
+        let isCustomized = icon != nil
+        return Button {
+            withAnimation(.easeInOut(duration: 0.12)) {
+                selectedKeyID = key.id
+            }
+        } label: {
+            VStack(spacing: 1.5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(isSelected ? .white : Color.accentColor)
+                        .frame(height: 9)
+                } else {
+                    Circle()
+                        .fill(isSelected ? Color.white.opacity(0.9) : Color.secondary.opacity(0.45))
+                        .frame(width: 3.5, height: 3.5)
+                        .frame(height: 9)
+                }
+                Text(key.shortLabel)
+                    .font(.system(size: 7.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                    .foregroundStyle(isSelected ? .white : .primary)
+                    .lineLimit(1)
+            }
+            .frame(width: 26, height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor
+                            : (isCustomized ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor))
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .stroke(
+                        isSelected
+                            ? Color.accentColor
+                            : (isCustomized ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.12)),
+                        lineWidth: isSelected ? 1.2 : 0.75
+                    )
+            )
+            .shadow(color: .black.opacity(isSelected ? 0.18 : 0.06), radius: isSelected ? 2 : 0.5, y: 1)
+        }
+        .buttonStyle(.plain)
+        .help("\(key.title) — \(actionSummary(for: key.id))")
+    }
+
+    private func staticKeyCap(_ label: String, width: CGFloat = 22) -> some View {
+        Text(label)
+            .font(.system(size: 7, weight: .medium, design: .rounded))
+            .foregroundStyle(.tertiary)
+            .frame(width: width, height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .stroke(Color.primary.opacity(0.07), lineWidth: 0.5)
+            )
+    }
+
+    private var customizedKeys: [MXKeySpec] {
+        mxKeysTopRow.filter { actionMode(for: $0.id) != "native" }
     }
 
     var body: some View {
@@ -395,6 +519,169 @@ struct KeyboardTabView: View {
                     }
                 }
                 .padding(.vertical, 2)
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    // MX Keys S Hardware Top-Down Silhouette
+                    VStack(spacing: 5) {
+                        HStack(spacing: 2.5) {
+                            staticKeyCap("Esc", width: 22)
+                            ForEach(mxKeysTopRow.filter { !$0.isNumpad }) { key in
+                                keyCap(key)
+                            }
+                            Spacer().frame(width: 4)
+                            HStack(spacing: 2) {
+                                staticKeyCap("1", width: 15)
+                                staticKeyCap("2", width: 15)
+                                staticKeyCap("3", width: 15)
+                            }
+                            Spacer().frame(width: 4)
+                            ForEach(mxKeysTopRow.filter { $0.isNumpad }) { key in
+                                keyCap(key)
+                            }
+                        }
+
+                        // Subtle lower deck silhouette (Main typing + Nav + Numpad)
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color.primary.opacity(0.045))
+                                .frame(height: 16)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color.primary.opacity(0.045))
+                                .frame(width: 49, height: 16)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color.primary.opacity(0.045))
+                                .frame(width: 111, height: 16)
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Color.primary.opacity(0.035))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(Color.primary.opacity(0.09), lineWidth: 0.75)
+                    )
+
+                    // Selected Key Inspector
+                    if let sel = mxKeysTopRow.first(where: { $0.id == selectedKeyID }) {
+                        let isCustom = actionMode(for: sel.id) != "native"
+                        let modeBinding = Binding<String>(
+                            get: { actionMode(for: sel.id) },
+                            set: { newMode in
+                                if newMode == "native" {
+                                    store.config.mxKeysRemap.removeValue(forKey: sel.id)
+                                } else if newMode == "exec" {
+                                    let cur = store.config.mxKeysRemap[sel.id] ?? ""
+                                    if !cur.hasPrefix("exec:") {
+                                        store.config.mxKeysRemap[sel.id] = "exec:open -a Terminal"
+                                    }
+                                } else {
+                                    store.config.mxKeysRemap[sel.id] = newMode
+                                }
+                            }
+                        )
+
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(sel.title)
+                                        .font(.callout.weight(.semibold))
+                                    Text(sel.shortLabel)
+                                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                                    if isCustom {
+                                        Text("Customized")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(Color.accentColor)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                    }
+                                }
+                                Text(sel.isNumpad ? "Numpad top utility row" : "Main function row")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Picker("", selection: modeBinding) {
+                                Text("Native function").tag("native")
+                                Divider()
+                                Text("Launchpad").tag("launchpad")
+                                Text("Run Shell Command…").tag("exec")
+                                Divider()
+                                ForEach(ActionCatalog.all.filter { $0.id != "none" && $0.id != "launchpad" }, id: \.id) { item in
+                                    Text(item.label).tag(item.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 185)
+                        }
+
+                        if actionMode(for: sel.id) == "exec" {
+                            let cmdBinding = Binding<String>(
+                                get: {
+                                    let v = store.config.mxKeysRemap[sel.id] ?? ""
+                                    return v.hasPrefix("exec:") ? String(v.dropFirst(5)) : v
+                                },
+                                set: { store.config.mxKeysRemap[sel.id] = "exec:\($0)" }
+                            )
+                            HStack(spacing: 6) {
+                                Image(systemName: "terminal")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextField("Shell command (e.g. open -a Terminal)", text: cmdBinding)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                        }
+                    }
+
+                    // Active Customizations Strip
+                    if !customizedKeys.isEmpty {
+                        Divider()
+                        HStack(spacing: 6) {
+                            Text("Active:")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            ForEach(customizedKeys) { key in
+                                Button {
+                                    selectedKeyID = key.id
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        if let ic = actionIcon(for: key.id) {
+                                            Image(systemName: ic).font(.system(size: 8.5))
+                                        }
+                                        Text("\(key.shortLabel) → \(actionSummary(for: key.id))")
+                                            .font(.caption2)
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color.accentColor.opacity(0.10), in: Capsule())
+                                    .foregroundStyle(Color.accentColor)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            } header: {
+                HStack {
+                    Text("Top-Row Keys (17 Programmable)")
+                    Spacer()
+                    if !customizedKeys.isEmpty {
+                        Text("\(customizedKeys.count) customized")
+                            .font(.caption)
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
             }
 
             Section("Backlight") {
@@ -790,20 +1077,18 @@ struct DaemonTabView: View {
 
             Section("Diagnostics") {
                 HStack {
-                    Text("Daemon Log (/tmp/logid-c.log)")
+                    Text("Daemon Log (~/Library/Logs/logid-c.log)")
                     Spacer()
                     Button("Open Log") {
-                        let url = URL(fileURLWithPath: "/tmp/logid-c.log")
-                        if FileManager.default.fileExists(atPath: url.path) {
-                            NSWorkspace.shared.open(url)
+                        if FileManager.default.fileExists(atPath: store.logURL.path) {
+                            NSWorkspace.shared.open(store.logURL)
                         } else {
                             store.statusMessage = "No log file yet"
                         }
                     }
                     Button("Open Errors") {
-                        let url = URL(fileURLWithPath: "/tmp/logid-c.err")
-                        if FileManager.default.fileExists(atPath: url.path) {
-                            NSWorkspace.shared.open(url)
+                        if FileManager.default.fileExists(atPath: store.errLogURL.path) {
+                            NSWorkspace.shared.open(store.errLogURL)
                         } else {
                             store.statusMessage = "No error log yet"
                         }
@@ -812,6 +1097,6 @@ struct DaemonTabView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { store.refreshLive() }
+        .onAppear { store.refreshDaemonStatus() }
     }
 }

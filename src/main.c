@@ -71,6 +71,18 @@ static tile_shortcut_t g_tile_shortcuts[TILE_COUNT];
 static bool g_trackpad_enabled = false;
 static int g_trackpad_count = 0;
 static time_t g_last_reload = 0;
+static char g_fkey_remaps[12][128];
+
+static int keycode_to_fkey_index(CGKeyCode kc) {
+    static const CGKeyCode fkeys[12] = {
+        0x7A, 0x78, 0x63, 0x76, 0x60, 0x61,
+        0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F
+    };
+    for (int i = 0; i < 12; i++) {
+        if (fkeys[i] == kc) return i;
+    }
+    return -1;
+}
 
 static void on_trackpad_gesture(void *ctx, trackpad_gesture_t g, action_kind_t act) {
     (void)ctx;
@@ -124,6 +136,25 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
     if (type == kCGEventKeyDown) {
         CGKeyCode kc = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
         CGEventFlags fl = CGEventGetFlags(event);
+        const CGEventFlags mods = kCGEventFlagMaskCommand | kCGEventFlagMaskControl |
+                                  kCGEventFlagMaskAlternate | kCGEventFlagMaskShift;
+        if ((fl & mods) == 0) {
+            int fidx = keycode_to_fkey_index(kc);
+            if (fidx >= 0 && g_fkey_remaps[fidx][0]) {
+                const char *act = g_fkey_remaps[fidx];
+                if (strncasecmp(act, "exec:", 5) == 0) {
+                    log_info("fkey", "F%d -> exec %s", fidx + 1, act + 5);
+                    inject_shell_command(act + 5);
+                } else {
+                    action_kind_t ak = action_parse(act);
+                    if (ak != ACTION_NONE) {
+                        log_info("fkey", "F%d -> %s", fidx + 1, action_name(ak));
+                        inject_action(ak);
+                    }
+                }
+                return NULL;
+            }
+        }
         if (bsp_is_active()) {
             bsp_action_t bact = bsp_match_keydown(kc, fl);
             if (bact != BSP_ACT_NONE) {
@@ -293,6 +324,11 @@ static void apply_to_device(hid_endpoint_t *ep, uint8_t dev_idx,
             log_info("apply", "%s | DisableKeys=0x%02X (%s)",
                      name, cfg->disable_keys_mask, ok ? "ok" : "skip");
         }
+        if (arm_reprog && cfg->key_remap_count > 0 && g_reprog_count < MAX_DEVICES) {
+            if (reprog_setup(&g_reprog[g_reprog_count], ep, dev_idx, cfg)) {
+                g_reprog_count++;
+            }
+        }
     }
 }
 
@@ -319,6 +355,9 @@ static void daemon_close_endpoints(bool restore_devices) {
 }
 
 static void daemon_reload(const char *cfg_path) {
+    /* Pause event tap during synchronous BLE/HID++ I/O so macOS never stalls
+       mouse/keyboard input or times out the tap. */
+    if (g_scroll_tap) CGEventTapEnable(g_scroll_tap, false);
     g_last_reload = time(NULL);
     daemon_close_endpoints(false);
 
@@ -334,6 +373,25 @@ static void daemon_reload(const char *cfg_path) {
     g_tiling_snap_areas = cfg.tiling_snap_areas;
     g_tiling_gap = cfg.tiling_gap;
     memcpy(g_tile_shortcuts, cfg.tile_shortcuts, sizeof(g_tile_shortcuts));
+    memset(g_fkey_remaps, 0, sizeof(g_fkey_remaps));
+    if (cfg.fn_lock) {
+        static const char *fkey_names[12] = {
+            "brightness_down", "brightness_up", "backlight_down", "backlight_up",
+            "dictation", "emoji", "mic_mute", "prev_track",
+            "play_pause", "next_track", "mute", "volume_down"
+        };
+        for (size_t i = 0; i < cfg.key_remap_count; i++) {
+            const char *act = cfg.key_remaps[i].action;
+            if (!act[0] || strcasecmp(act, "none") == 0) continue;
+            for (int f = 0; f < 12; f++) {
+                if (strcasecmp(cfg.key_remaps[i].key_name, fkey_names[f]) == 0) {
+                    snprintf(g_fkey_remaps[f], sizeof(g_fkey_remaps[f]), "%s", act);
+                    log_info("fkey", "Map F%d -> %s", f + 1, act);
+                    break;
+                }
+            }
+        }
+    }
     g_trackpad_enabled = cfg.trackpad_enabled;
     if (g_trackpad_enabled) {
         g_trackpad_count = trackpad_start(cfg.trackpad_gestures, on_trackpad_gesture, NULL);
@@ -366,6 +424,8 @@ static void daemon_reload(const char *cfg_path) {
         hid_transport_set_event_callback(g_eps[i], on_hidpp_event, g_eps[i]);
     }
     menubar_update(g_last_battery, bsp_is_active(), bsp_layout_name(bsp_get_layout()));
+    g_last_reload = time(NULL);
+    if (g_scroll_tap) CGEventTapEnable(g_scroll_tap, true);
     fflush(stdout);
 }
 

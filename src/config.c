@@ -173,6 +173,12 @@ bool config_load(logid_config_t *cfg, const char *path) {
                     tile_parse_shortcut(val, &cfg->bsp.shortcuts[act]);
                 }
             }
+        } else if (strcasecmp(section, "mx_keys_remap") == 0) {
+            if (strcasecmp(val, "none") != 0 && cfg->key_remap_count < MAX_KEY_REMAPS) {
+                mx_key_remap_t *r = &cfg->key_remaps[cfg->key_remap_count++];
+                snprintf(r->key_name, sizeof(r->key_name), "%s", key);
+                snprintf(r->action, sizeof(r->action), "%s", val);
+            }
         } else if (strcasecmp(section, "daemon") == 0) {
             if (strcasecmp(key, "menubar") == 0) cfg->menubar_enabled = parse_bool(val);
         }
@@ -222,6 +228,14 @@ bool config_save(const logid_config_t *cfg, const char *path) {
         fprintf(f, "disable_keys_mask = 0x%02X\n", cfg->disable_keys_mask);
     }
     fprintf(f, "\n");
+
+    if (cfg->key_remap_count > 0) {
+        fprintf(f, "[mx_keys_remap]\n");
+        for (size_t i = 0; i < cfg->key_remap_count; i++) {
+            fprintf(f, "%s = %s\n", cfg->key_remaps[i].key_name, cfg->key_remaps[i].action);
+        }
+        fprintf(f, "\n");
+    }
 
     fprintf(f, "[gestures]\n");
     fprintf(f, "threshold = %d\n", cfg->gesture_threshold > 0 ? cfg->gesture_threshold : 50);
