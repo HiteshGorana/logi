@@ -186,6 +186,17 @@ struct PreferencesRootView: View {
             .background(.bar)
         }
         .frame(width: 660, height: 595)
+        .onAppear {
+            DispatchQueue.main.async {
+                NSApp.keyWindow?.initialFirstResponder = nil
+                NSApp.keyWindow?.makeFirstResponder(nil)
+            }
+        }
+        .onChange(of: selectedTab) { _ in
+            DispatchQueue.main.async {
+                NSApp.keyWindow?.makeFirstResponder(nil)
+            }
+        }
         .navigationTitle("")
         .toolbar {
             ToolbarItem(placement: .principal) {
