@@ -257,11 +257,18 @@ struct PreferencesRootView: View {
                 .help(daemonPillTooltip)
 
                 if let bat = store.live.battery {
+                    let hasRealReading = bat > 0
+                    let batLabel = hasRealReading ? "\(bat)%" : (store.live.charging ? "Charging" : "—")
+                    let batTooltip: String = {
+                        let levelPart = hasRealReading ? "\(bat)%" : "Unknown"
+                        let chargePart = store.live.charging ? " · Charging" : ""
+                        return "\(store.live.name) · \(levelPart)\(chargePart)"
+                    }()
                     Divider().frame(height: 14)
-                    Label("\(bat)%", systemImage: store.live.charging ? "battery.100.bolt" : "battery.75")
+                    Label(batLabel, systemImage: store.live.charging ? "battery.100.bolt" : "battery.75")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .help("Mouse battery: \(bat)%")
+                        .help(batTooltip)
                 }
 
                 if isErrorStatus && !store.statusMessage.isEmpty {

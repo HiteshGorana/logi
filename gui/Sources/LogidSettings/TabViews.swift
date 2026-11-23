@@ -2911,23 +2911,23 @@ struct TrackpadTabView: View {
                     ForEach(Array(Self.clicksTaps3.enumerated()), id: \.element.id) { idx, spec in
                         gestureRow(spec)
                         if idx == 0 {
-                            Divider().opacity(0.45).padding(.leading, 44)
+                            Divider().opacity(0.45).padding(.leading, 46)
                         }
                     }
 
-                    Divider().opacity(0.85).padding(.vertical, 4)
+                    Divider().opacity(0.85).padding(.vertical, 9)
 
                     ForEach(Array(Self.clicksTaps4.enumerated()), id: \.element.id) { idx, spec in
                         gestureRow(spec)
                         if idx == 0 {
-                            Divider().opacity(0.45).padding(.leading, 44)
+                            Divider().opacity(0.45).padding(.leading, 46)
                         }
                     }
                 }
             } header: {
                 sectionHeader("CLICKS & TAPS", count: countAssigned(in: Self.clicksTaps3 + Self.clicksTaps4), total: 4)
             }
-            .opacity(isEnabled ? 1.0 : 0.48)
+            .opacity(isEnabled ? 1.0 : 0.50)
             .allowsHitTesting(isEnabled)
 
             // MARK: Swipes & TipTaps
@@ -2936,32 +2936,32 @@ struct TrackpadTabView: View {
                     ForEach(Array(Self.swipes3.enumerated()), id: \.element.id) { idx, spec in
                         gestureRow(spec)
                         if idx == 0 {
-                            Divider().opacity(0.45).padding(.leading, 44)
+                            Divider().opacity(0.45).padding(.leading, 46)
                         }
                     }
 
-                    Divider().opacity(0.85).padding(.vertical, 4)
+                    Divider().opacity(0.85).padding(.vertical, 9)
 
                     ForEach(Array(Self.swipes4.enumerated()), id: \.element.id) { idx, spec in
                         gestureRow(spec)
                         if idx == 0 {
-                            Divider().opacity(0.45).padding(.leading, 44)
+                            Divider().opacity(0.45).padding(.leading, 46)
                         }
                     }
 
-                    Divider().opacity(0.85).padding(.vertical, 4)
+                    Divider().opacity(0.85).padding(.vertical, 9)
 
                     ForEach(Array(Self.tipTaps.enumerated()), id: \.element.id) { idx, spec in
                         gestureRow(spec)
                         if idx == 0 {
-                            Divider().opacity(0.45).padding(.leading, 44)
+                            Divider().opacity(0.45).padding(.leading, 46)
                         }
                     }
                 }
             } header: {
                 sectionHeader("SWIPES & TIPTAPS", count: countAssigned(in: Self.swipes3 + Self.swipes4 + Self.tipTaps), total: 6)
             }
-            .opacity(isEnabled ? 1.0 : 0.48)
+            .opacity(isEnabled ? 1.0 : 0.50)
             .allowsHitTesting(isEnabled)
         }
         .formStyle(.grouped)
@@ -3021,6 +3021,7 @@ struct TrackpadTabView: View {
 
                 actionPillMenu(for: spec, current: action)
             }
+            .frame(minHeight: 34)
 
             if !dupes.isEmpty || clashHint != nil {
                 VStack(alignment: .leading, spacing: 2) {
@@ -3058,7 +3059,7 @@ struct TrackpadTabView: View {
             if !isNone {
                 Image(systemName: icon)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(.primary)
             }
             Text(label)
                 .font(.system(size: 12.5, weight: isNone ? .regular : .medium))
@@ -3067,18 +3068,17 @@ struct TrackpadTabView: View {
             Spacer(minLength: 4)
             Image(systemName: "chevron.up.chevron.down")
                 .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(.secondary.opacity(0.75))
+                .foregroundStyle(isNone ? Color.secondary.opacity(0.45) : Color.secondary.opacity(0.75))
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .frame(width: 176)
+        .frame(width: 200, height: 28)
         .background(
-            Capsule()
-                .fill(Color(nsColor: .controlBackgroundColor))
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isNone ? Color.clear : Color(nsColor: .controlBackgroundColor))
         )
         .overlay(
-            Capsule()
-                .stroke(isNone ? Color.secondary.opacity(0.20) : Color.secondary.opacity(0.30), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(isNone ? Color.clear : Color.secondary.opacity(0.28), lineWidth: 1)
         )
         .overlay(
             Menu {
@@ -3193,31 +3193,29 @@ struct TrackpadTabView: View {
                     }
                 }
             case .swipe(let fingers, let direction):
-                VStack(spacing: 1.5) {
+                VStack(spacing: 2) {
                     if direction == "up" {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 7.5, weight: .bold))
                             .foregroundStyle(accent)
+                    } else if direction == "left" {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(accent)
+                    } else if direction == "right" {
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(accent)
                     }
-                    HStack(spacing: 2) {
-                        if direction == "left" {
-                            Image(systemName: "arrow.left")
-                                .font(.system(size: 7, weight: .bold))
-                                .foregroundStyle(accent)
-                        }
-                        HStack(spacing: 2) {
-                            ForEach(0..<fingers, id: \.self) { _ in
-                                Circle()
-                                    .fill(accent)
-                                    .frame(width: 3.2, height: 3.2)
-                            }
-                        }
-                        if direction == "right" {
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 7, weight: .bold))
-                                .foregroundStyle(accent)
+
+                    HStack(spacing: 2.2) {
+                        ForEach(0..<fingers, id: \.self) { _ in
+                            Circle()
+                                .fill(accent)
+                                .frame(width: 3.4, height: 3.4)
                         }
                     }
+
                     if direction == "down" {
                         Image(systemName: "arrow.down")
                             .font(.system(size: 7.5, weight: .bold))
@@ -3225,21 +3223,21 @@ struct TrackpadTabView: View {
                     }
                 }
             case .tipTap(let side):
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     if side == "left" {
                         Circle()
                             .fill(accent)
-                            .frame(width: 4.2, height: 4.2)
-                        Circle()
-                            .stroke(accent.opacity(0.75), lineWidth: 1.3)
                             .frame(width: 5.5, height: 5.5)
+                        Circle()
+                            .stroke(accent.opacity(0.85), lineWidth: 1.5)
+                            .frame(width: 7.5, height: 7.5)
                     } else {
                         Circle()
-                            .stroke(accent.opacity(0.75), lineWidth: 1.3)
-                            .frame(width: 5.5, height: 5.5)
+                            .stroke(accent.opacity(0.85), lineWidth: 1.5)
+                            .frame(width: 7.5, height: 7.5)
                         Circle()
                             .fill(accent)
-                            .frame(width: 4.2, height: 4.2)
+                            .frame(width: 5.5, height: 5.5)
                     }
                 }
             }
