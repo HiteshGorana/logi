@@ -84,11 +84,78 @@ struct PreferencesRootView: View {
     @State private var showSavedCheck: Bool = false
     @State private var savedFadeToken: Int = 0
     @State private var permissionsMissing: Bool = false
+    @State private var isApplying: Bool = false
+    @State private var daemonPID: String? = nil
+    @State private var daemonUptime: String? = nil
+
+    private var isErrorStatus: Bool {
+        let lower = store.statusMessage.lowercased()
+        return lower.contains("error") || lower.contains("fail")
+    }
 
     private func refreshPermissionsState() {
         let ax = AXIsProcessTrusted()
         let listen = CGPreflightListenEventAccess()
         permissionsMissing = !(ax && listen)
+    }
+
+    private func refreshDaemonMeta() {
+        DispatchQueue.global(qos: .utility).async {
+            let pidTask = Process()
+            pidTask.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+            pidTask.arguments = ["-x", "logid"]
+            let pidPipe = Pipe()
+            pidTask.standardOutput = pidPipe
+            pidTask.standardError = FileHandle.nullDevice
+            try? pidTask.run()
+            pidTask.waitUntilExit()
+            let pidStr = String(data: pidPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                .split(whereSeparator: \.isNewline).first.map(String.init)
+
+            var uptimeStr: String? = nil
+            if let pid = pidStr {
+                let psTask = Process()
+                psTask.executableURL = URL(fileURLWithPath: "/bin/ps")
+                psTask.arguments = ["-o", "etime=", "-p", pid]
+                let psPipe = Pipe()
+                psTask.standardOutput = psPipe
+                psTask.standardError = FileHandle.nullDevice
+                try? psTask.run()
+                psTask.waitUntilExit()
+                let raw = String(data: psPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if let raw, !raw.isEmpty { uptimeStr = raw }
+            }
+
+            DispatchQueue.main.async {
+                self.daemonPID = pidStr
+                self.daemonUptime = uptimeStr
+            }
+        }
+    }
+
+    private var daemonPillDotColor: Color {
+        if !store.live.daemonRunning { return Color.secondary.opacity(0.55) }
+        if permissionsMissing { return .orange }
+        return .green
+    }
+
+    private var daemonPillText: String {
+        if !store.live.daemonRunning { return "Daemon Stopped" }
+        if permissionsMissing { return "Attention Needed" }
+        return "Daemon Active"
+    }
+
+    private var daemonPillTooltip: String {
+        if !store.live.daemonRunning {
+            return "Daemon stopped · Click to open Daemon tab"
+        }
+        var parts: [String] = ["Running"]
+        if let pid = daemonPID { parts.append("PID \(pid)") }
+        if let up = daemonUptime { parts.append("up \(up)") }
+        if permissionsMissing { parts.append("permissions missing") }
+        parts.append("Click to manage")
+        return parts.joined(separator: " · ")
     }
 
     private func badgeColor(for tab: SettingsTab) -> Color? {
@@ -156,34 +223,72 @@ struct PreferencesRootView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(store.live.daemonRunning ? Color.green : Color.secondary.opacity(0.4))
+                            .fill(daemonPillDotColor)
                             .frame(width: 7, height: 7)
-                        Text(store.live.daemonRunning ? "Daemon Active" : "Daemon Stopped")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Text(daemonPillText)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(
+                                !store.live.daemonRunning
+                                    ? Color.secondary
+                                    : (permissionsMissing ? Color.orange : Color.primary.opacity(0.82))
+                            )
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.primary.opacity(0.05), in: Capsule())
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(
+                                !store.live.daemonRunning
+                                    ? Color.primary.opacity(0.05)
+                                    : (permissionsMissing ? Color.orange.opacity(0.12) : Color.primary.opacity(0.06))
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(
+                                permissionsMissing && store.live.daemonRunning
+                                    ? Color.orange.opacity(0.35)
+                                    : Color.primary.opacity(0.08),
+                                lineWidth: 1
+                            )
+                    )
                 }
                 .buttonStyle(.plain)
-                .help(store.live.daemonRunning ? "Running · click to manage or restart" : "Stopped · click to start")
+                .help(daemonPillTooltip)
 
                 if let bat = store.live.battery {
-                    Divider().frame(height: 12)
+                    Divider().frame(height: 14)
                     Label("\(bat)%", systemImage: store.live.charging ? "battery.100.bolt" : "battery.75")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .help("Mouse battery: \(bat)%")
                 }
 
-                if !store.hasUnsavedChanges && showSavedCheck {
-                    Divider().frame(height: 12)
+                if isErrorStatus && !store.statusMessage.isEmpty {
+                    Divider().frame(height: 14)
+                    HStack(spacing: 6) {
+                        Text(store.statusMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .lineLimit(1)
+                        Button("Show log") {
+                            let errURL = URL(fileURLWithPath: "/tmp/logid-c.err")
+                            let logURL = URL(fileURLWithPath: "/tmp/logid-c.log")
+                            let target = FileManager.default.fileExists(atPath: errURL.path) ? errURL : logURL
+                            NSWorkspace.shared.open(target)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .transition(.opacity)
+                } else if !store.hasUnsavedChanges && showSavedCheck {
+                    Divider().frame(height: 14)
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.caption)
                             .foregroundStyle(.green)
-                        Text(store.statusMessage.isEmpty ? "Saved" : store.statusMessage)
+                        Text(store.statusMessage == "Reverted" ? "Reverted" : "Saved & reloaded")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -193,54 +298,99 @@ struct PreferencesRootView: View {
 
                 Spacer()
 
-                if selectedTab != .daemon || store.hasUnsavedChanges {
+                if selectedTab != .daemon {
                     if store.hasUnsavedChanges {
                         HStack(spacing: 5) {
                             Circle()
-                                .fill(Color.orange)
+                                .fill(Color.accentColor)
                                 .frame(width: 6, height: 6)
                             Text("Unsaved changes")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.trailing, 4)
+                        .padding(.trailing, 2)
                     }
 
-                    Button("Revert") {
+                    Button {
                         store.load()
                         store.refreshLive()
                         withAnimation {
                             showSavedCheck = false
                             store.statusMessage = "Reverted"
                         }
+                    } label: {
+                        Text("Revert")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(store.hasUnsavedChanges ? Color.primary : Color.secondary.opacity(0.65))
+                            .padding(.horizontal, 12)
+                            .frame(height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.clear)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(
+                                        store.hasUnsavedChanges
+                                            ? Color.primary.opacity(0.18)
+                                            : Color.primary.opacity(0.08),
+                                        lineWidth: 1
+                                    )
+                            )
                     }
+                    .buttonStyle(.plain)
                     .keyboardShortcut("r", modifiers: .command)
-                    .disabled(!store.hasUnsavedChanges)
+                    .disabled(!store.hasUnsavedChanges || isApplying)
 
-                    if store.hasUnsavedChanges {
-                        Button("Save & Apply") {
+                    Button {
+                        guard store.hasUnsavedChanges && !isApplying else { return }
+                        isApplying = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                             withAnimation {
                                 store.saveAndReload()
+                                isApplying = false
                             }
+                            refreshDaemonMeta()
                         }
-                        .keyboardShortcut("s", modifiers: .command)
-                        .buttonStyle(.borderedProminent)
-                    } else {
-                        Button("Save & Apply") {}
-                            .keyboardShortcut("s", modifiers: .command)
-                            .buttonStyle(.bordered)
-                            .disabled(true)
-                            .opacity(0.6)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isApplying {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(.white)
+                            }
+                            Text(isApplying ? "Applying…" : "Save & Apply")
+                                .font(.system(size: 12.5, weight: .semibold))
+                        }
+                        .foregroundStyle(
+                            store.hasUnsavedChanges || isApplying
+                                ? Color.white
+                                : Color.secondary.opacity(0.75)
+                        )
+                        .padding(.horizontal, 13)
+                        .frame(height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(
+                                    store.hasUnsavedChanges || isApplying
+                                        ? Color.accentColor
+                                        : Color.primary.opacity(0.07)
+                                )
+                        )
                     }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!store.hasUnsavedChanges || isApplying)
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.vertical, 12)
             .background(.bar)
         }
         .frame(width: 716, height: 595)
         .onAppear {
             refreshPermissionsState()
+            refreshDaemonMeta()
             DispatchQueue.main.async {
                 NSApp.keyWindow?.initialFirstResponder = nil
                 NSApp.keyWindow?.makeFirstResponder(nil)
@@ -248,6 +398,7 @@ struct PreferencesRootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermissionsState()
+            refreshDaemonMeta()
         }
         .onChange(of: selectedTab) { _ in
             DispatchQueue.main.async {
