@@ -613,7 +613,7 @@ struct PreferencesRootView: View {
                 HStack(spacing: 2) {
                     ForEach(SettingsTab.allCases) { tab in
                         if tab == .tiling || tab == .settings {
-                            Spacer().frame(width: 12)
+                            Spacer().frame(width: 10)
                         }
                         let isSelected = selectedTab == tab
                         let isHovered = hoveredTab == tab
@@ -645,7 +645,7 @@ struct PreferencesRootView: View {
                                     .foregroundStyle(isSelected ? .primary : .secondary)
                                     .lineLimit(1)
                             }
-                            .frame(width: 72, height: 42)
+                            .frame(width: 64, height: 42)
                             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(TabBarPillButtonStyle(
