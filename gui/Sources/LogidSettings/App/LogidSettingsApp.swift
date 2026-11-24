@@ -50,7 +50,6 @@ struct LogidSettingsApp: App {
     var body: some Scene {
         Window("Logid-C Settings", id: "settings") {
             PreferencesRootView()
-                .preferredColorScheme(appTheme.colorScheme)
         }
         .windowStyle(.automatic)
         .windowToolbarStyle(.unified(showsTitle: false))

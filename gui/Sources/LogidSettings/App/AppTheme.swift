@@ -42,5 +42,8 @@ enum AppTheme: String, CaseIterable, Identifiable {
 
     func apply() {
         NSApp.appearance = nsAppearance
+        for window in NSApp.windows {
+            window.appearance = nsAppearance
+        }
     }
 }
