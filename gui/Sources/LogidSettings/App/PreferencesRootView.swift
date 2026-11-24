@@ -25,6 +25,7 @@ struct PreferencesRootView: View {
         SearchEntry(id: "tiling", title: "Window Tiling & Snap Areas", keywords: "tiling snap drag edge shortcuts", tab: .tiling),
         SearchEntry(id: "bsp", title: "Automatic BSP / Stack Tiling", keywords: "bsp yabai skhd split ratio padding gap float apps", tab: .bsp),
         SearchEntry(id: "daemon", title: "Daemon Status & Permissions", keywords: "daemon restart stop launchagent accessibility input monitoring logs", tab: .daemon),
+        SearchEntry(id: "theme", title: "Appearance & Theme", keywords: "settings theme appearance light dark system", tab: .settings),
     ]
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -300,6 +301,7 @@ struct PreferencesRootView: View {
                     case .trackpad: TrackpadTabView(store: store)
                     case .bsp:      BSPTabView(store: store)
                     case .daemon:   DaemonTabView(store: store)
+                    case .settings: SettingsTabView(store: store)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -419,46 +421,7 @@ struct PreferencesRootView: View {
 
                 Spacer()
 
-                let currentTheme = AppTheme(rawValue: appThemeRaw) ?? .system
-                Menu {
-                    ForEach(AppTheme.allCases) { theme in
-                        Button {
-                            appThemeRaw = theme.rawValue
-                        } label: {
-                            HStack {
-                                Label(theme.title, systemImage: theme.symbolName)
-                                if theme == currentTheme {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: currentTheme.symbolName)
-                            .font(.system(size: 11.5, weight: .medium))
-                        Text(currentTheme.title)
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 9)
-                    .frame(height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color.primary.opacity(0.05))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-                    )
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Appearance: \(currentTheme.title)")
-                .accessibilityLabel("Appearance: \(currentTheme.title)")
-
-                if selectedTab != .daemon {
+                if selectedTab != .daemon && selectedTab != .settings {
                     if store.hasUnsavedChanges {
                         Button {
                             showDiffPopover.toggle()

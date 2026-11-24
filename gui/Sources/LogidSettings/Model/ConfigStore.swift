@@ -188,6 +188,8 @@ final class ConfigStore: ObservableObject {
                 config.bspShortcuts != savedConfig.bspShortcuts
         case .daemon:
             return config.menubarEnabled != savedConfig.menubarEnabled
+        case .settings:
+            return false
         }
     }
 
