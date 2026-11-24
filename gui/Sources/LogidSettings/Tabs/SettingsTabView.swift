@@ -101,17 +101,9 @@ struct SettingsTabView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 8) {
-                                Text("Logid-C Settings")
-                                    .font(.system(size: 16, weight: .semibold))
-                                Text("Changes apply immediately")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(DS.secondaryText(for: scheme))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color.primary.opacity(scheme == .dark ? 0.10 : 0.06), in: Capsule())
-                            }
-                            Text(appVersionString)
+                            Text("Logid-C Settings")
+                                .font(.system(size: 16, weight: .semibold))
+                            Text("Appearance, interface, and configuration preferences.")
                                 .font(DS.rowSubtextFont)
                                 .foregroundStyle(DS.secondaryText(for: scheme))
                         }
@@ -214,9 +206,9 @@ struct SettingsTabView: View {
                         interfaceToggleRow(
                             title: "Setup checklist banner",
                             subtext: isSetupComplete
-                                ? "Setup complete — all permissions and daemon checks passed."
+                                ? "Setup complete ✓"
                                 : "Show onboarding checklist until device, permissions, and daemon are ready.",
-                            badge: isSetupComplete ? "Setup complete" : nil,
+                            isComplete: isSetupComplete,
                             isOn: Binding(
                                 get: { !dismissedChecklist },
                                 set: { dismissedChecklist = !$0 }
@@ -228,7 +220,7 @@ struct SettingsTabView: View {
                         interfaceToggleRow(
                             title: "Reduce motion",
                             subtext: "Disable cross-fades and tab transitions inside Logid-C Settings.",
-                            badge: nil,
+                            isComplete: false,
                             isOn: $appReduceMotion
                         )
 
@@ -237,7 +229,7 @@ struct SettingsTabView: View {
                         interfaceToggleRow(
                             title: "Compact rows",
                             subtext: "Tighten vertical spacing in settings cards for denser layouts.",
-                            badge: nil,
+                            isComplete: false,
                             isOn: $compactRows
                         )
                     }
@@ -311,45 +303,59 @@ struct SettingsTabView: View {
                                 } label: {
                                     Label("Reveal", systemImage: "folder")
                                 }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
 
                                 Button {
                                     NSWorkspace.shared.open(store.configURL)
                                 } label: {
                                     Label("Open", systemImage: "doc.text")
                                 }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
 
-                                Button {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(store.configURL.path, forType: .string)
-                                    copiedPath = true
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { copiedPath = false }
-                                } label: {
-                                    Label(copiedPath ? "Copied" : "Copy path", systemImage: copiedPath ? "checkmark" : "doc.on.doc")
-                                }
+                                Menu {
+                                    Button {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(store.configURL.path, forType: .string)
+                                        copiedPath = true
+                                        ioFeedback = "Path copied to clipboard."
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { copiedPath = false }
+                                    } label: {
+                                        Label(copiedPath ? "Copied" : "Copy path", systemImage: copiedPath ? "checkmark" : "doc.on.doc")
+                                    }
 
-                                Button {
-                                    importConfig()
-                                } label: {
-                                    Label("Import", systemImage: "square.and.arrow.down")
-                                }
+                                    Divider()
 
-                                Button {
-                                    exportConfig()
+                                    Button {
+                                        importConfig()
+                                    } label: {
+                                        Label("Import…", systemImage: "square.and.arrow.down")
+                                    }
+
+                                    Button {
+                                        exportConfig()
+                                    } label: {
+                                        Label("Export…", systemImage: "square.and.arrow.up")
+                                    }
                                 } label: {
-                                    Label("Export", systemImage: "square.and.arrow.up")
+                                    Label("More", systemImage: "ellipsis.circle")
                                 }
+                                .menuStyle(.borderedButton)
+                                .controlSize(.small)
+                                .fixedSize()
 
                                 Spacer()
 
-                                Button(role: .destructive) {
+                                Button {
                                     showResetConfirm = true
                                 } label: {
                                     Text("Reset all settings…")
+                                        .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(.red)
                                 }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
 
                             if let fb = ioFeedback {
                                 Text(fb)
@@ -371,7 +377,7 @@ struct SettingsTabView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Logid-C")
                                         .font(DS.rowTitleFont)
-                                    Text("\(appVersionString) · macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+                                    Text("App \(appVersionString) · Daemon \(store.live.daemonRunning ? "Running" : "Stopped") · macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
                                         .font(DS.rowSubtextFont)
                                         .foregroundStyle(DS.secondaryText(for: scheme))
                                 }
@@ -413,13 +419,20 @@ struct SettingsTabView: View {
             }
             .padding(18)
         }
-        .alert("Reset all settings?", isPresented: $showResetConfirm) {
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog("Reset all settings?", isPresented: $showResetConfirm, titleVisibility: .visible) {
+            Button("Back up first") {
+                if exportConfig() {
+                    store.config = LogidConfig()
+                    store.saveAndReload()
+                    ioFeedback = "Backed up and reset to defaults."
+                }
+            }
             Button("Reset All", role: .destructive) {
                 store.config = LogidConfig()
                 store.saveAndReload()
                 ioFeedback = "Reset to defaults and reloaded."
             }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text("This replaces your current configuration with defaults and reloads the daemon.")
         }
@@ -429,32 +442,24 @@ struct SettingsTabView: View {
     private func interfaceToggleRow(
         title: String,
         subtext: String,
-        badge: String?,
+        isComplete: Bool,
         isOn: Binding<Bool>
     ) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(DS.rowTitleFont)
-                    if let badge {
-                        Text(badge)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.green)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.green.opacity(scheme == .dark ? 0.18 : 0.12), in: Capsule())
-                    }
-                }
+                Text(title)
+                    .font(DS.rowTitleFont)
                 Text(subtext)
                     .font(DS.rowSubtextFont)
-                    .foregroundStyle(DS.secondaryText(for: scheme))
+                    .foregroundStyle(isComplete ? Color.green : DS.secondaryText(for: scheme))
             }
             Spacer()
             Toggle("", isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .disabled(isComplete)
+                .opacity(isComplete ? (scheme == .dark ? 0.6 : 0.5) : 1.0)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, rowPadV)
@@ -477,7 +482,8 @@ struct SettingsTabView: View {
         }
     }
 
-    private func exportConfig() {
+    @discardableResult
+    private func exportConfig() -> Bool {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "config.ini"
         if panel.runModal() == .OK, let dst = panel.url {
@@ -485,10 +491,12 @@ struct SettingsTabView: View {
                 let data = try Data(contentsOf: store.configURL)
                 try data.write(to: dst, options: .atomic)
                 ioFeedback = "Exported to \(dst.lastPathComponent)."
+                return true
             } catch {
                 ioFeedback = "Export failed: \(error.localizedDescription)"
             }
         }
+        return false
     }
 
     private func copyDiagnostics() {

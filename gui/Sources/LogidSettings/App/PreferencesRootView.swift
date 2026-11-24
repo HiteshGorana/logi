@@ -612,6 +612,9 @@ struct PreferencesRootView: View {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 2) {
                     ForEach(SettingsTab.allCases) { tab in
+                        if tab == .settings {
+                            Spacer().frame(width: 10)
+                        }
                         let isSelected = selectedTab == tab
                         let isHovered = hoveredTab == tab
                         let isFocused = focusedTab == tab
