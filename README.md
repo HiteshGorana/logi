@@ -1,6 +1,6 @@
 # logid-c
 
-A lightweight (~145 KB), zero-dependency **C11** macOS background daemon and `btop`-style config UI that unifies:
+A lightweight (~145 KB), zero-dependency **C11** macOS background daemon, `btop`-style config TUI, and optional native **SwiftUI Settings GUI** (`gui/`) that unifies:
 - **Logitech MX Master & MX Keys** hardware control over HID++ 2.0 (replaces `OpenLogi.app`)
 - **macOS Window Tiling & Drag-to-Edge Snap Areas** with translucent preview overlay (replaces `Rectangle Pro.app`)
 - **Automatic BSP & Stack Window Tiling** with keyboard navigation (replaces SIP-enabled `yabai` + `skhd`)
@@ -36,19 +36,24 @@ Built directly on macOS system frameworks (`IOKit`, `CoreFoundation`, `CoreGraph
 ### 4. Interactive `btop`-Style TUI (`--ui`)
 - Multi-pane terminal UI with live battery/DPI meters, **6 tabs** (`1 Mouse`, `2 Gestures`, `3 Buttons`, `4 Keyboard`, `5 Tiling`, `6 Trackpad`), contextual Inspector, and `btop-dark` / `btop-light` themes (`t` to toggle).
 
+### 5. Native SwiftUI Settings GUI (`gui/`)
+- Zero-dependency SwiftPM macOS 13+ app with **9 tabs** (`Mouse`, `Gestures`, `Buttons`, `Keyboard`, `Trackpad`, `Tiling`, `BSP`, `Daemon`, `Settings`).
+- Live device & battery status, interactive mouse/keyboard/trackpad diagrams, `⌘F` search, undo/redo, unsaved-changes diff popover, System / Light / Dark themes, and config import/export/validation.
+
 ## Quick Start
 
 ### Build
 ```bash
-make
+make                              # C11 daemon -> build/logid (-Os, dead_strip, strip -x, signed with "Logid-C Dev")
+cd gui && swift build -c release  # Optional SwiftUI Settings GUI -> gui/.build/release/LogidSettings
 ```
-Compiles into `build/logid` (`-Os`, `-Wl,-dead_strip`, `strip -x`, auto-signed with `Logid-C Dev`).
 
 ### Usage
 ```bash
 ./build/logid --list                                # Devices, battery, DPI, SmartShift, wheel state
 ./build/logid --features                            # + full HID++ 2.0 feature table
 ./build/logid --ui [-c config.ini.example]          # Launch btop-style config UI
+./gui/.build/release/LogidSettings                  # Launch native SwiftUI Settings GUI
 ./build/logid --tile left                           # One-shot window tiling action
 ./build/logid --bsp reflow                          # One-shot BSP/Stack tiling action
 ./build/logid --apply  -c config.ini.example        # One-shot hardware apply
