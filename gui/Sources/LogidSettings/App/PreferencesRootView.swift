@@ -31,6 +31,7 @@ struct PreferencesRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("dismissedFirstRunChecklist") private var dismissedChecklist: Bool = false
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
+    @AppStorage("appReduceMotion") private var appReduceMotion: Bool = false
     @StateObject private var store = ConfigStore()
     @State private var selectedTab: SettingsTab = .mouse
     @State private var hoveredTab: SettingsTab? = nil
@@ -49,7 +50,7 @@ struct PreferencesRootView: View {
     @State private var lastConfigSnapshot: LogidConfig = LogidConfig()
 
     private var smoothAnim: Animation? {
-        reduceMotion ? nil : .easeInOut(duration: 0.15)
+        (reduceMotion || appReduceMotion) ? nil : .easeInOut(duration: 0.15)
     }
 
     private var filteredSearchResults: [SearchEntry] {
@@ -380,9 +381,19 @@ struct PreferencesRootView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                        Label(batLabel, systemImage: store.live.charging ? "battery.100.bolt" : "battery.75")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(store.live.charging ? Color.green : Color.secondary)
+                        if store.live.charging {
+                            HStack(spacing: 3) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(batLabel)
+                                    .font(.caption.monospacedDigit().weight(.medium))
+                            }
+                            .foregroundStyle(.green)
+                        } else {
+                            Label(batLabel, systemImage: "battery.75")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .help(batTooltip)
                 }
@@ -420,6 +431,12 @@ struct PreferencesRootView: View {
                 }
 
                 Spacer()
+
+                if selectedTab == .settings {
+                    Text("Changes apply immediately")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
                 if selectedTab != .daemon && selectedTab != .settings {
                     if store.hasUnsavedChanges {
@@ -595,7 +612,7 @@ struct PreferencesRootView: View {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 2) {
                     ForEach(SettingsTab.allCases) { tab in
-                        if tab == .tiling {
+                        if tab == .tiling || tab == .settings {
                             Spacer().frame(width: 12)
                         }
                         let isSelected = selectedTab == tab
