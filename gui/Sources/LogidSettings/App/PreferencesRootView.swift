@@ -419,6 +419,45 @@ struct PreferencesRootView: View {
 
                 Spacer()
 
+                let currentTheme = AppTheme(rawValue: appThemeRaw) ?? .system
+                Menu {
+                    ForEach(AppTheme.allCases) { theme in
+                        Button {
+                            appThemeRaw = theme.rawValue
+                        } label: {
+                            HStack {
+                                Label(theme.title, systemImage: theme.symbolName)
+                                if theme == currentTheme {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: currentTheme.symbolName)
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text(currentTheme.title)
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9)
+                    .frame(height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                    )
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Appearance: \(currentTheme.title)")
+                .accessibilityLabel("Appearance: \(currentTheme.title)")
+
                 if selectedTab != .daemon {
                     if store.hasUnsavedChanges {
                         Button {
@@ -652,32 +691,6 @@ struct PreferencesRootView: View {
                     }
                 }
                 .padding(.vertical, 2)
-            }
-            ToolbarItem(placement: .automatic) {
-                let currentTheme = AppTheme(rawValue: appThemeRaw) ?? .system
-                Menu {
-                    ForEach(AppTheme.allCases) { theme in
-                        Button {
-                            appThemeRaw = theme.rawValue
-                        } label: {
-                            HStack {
-                                Label(theme.title, systemImage: theme.symbolName)
-                                if theme == currentTheme {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: currentTheme.symbolName)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .help("Appearance: \(currentTheme.title)")
-                .accessibilityLabel("Appearance: \(currentTheme.title)")
             }
         }
     }
