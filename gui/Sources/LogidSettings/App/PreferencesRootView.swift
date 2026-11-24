@@ -521,7 +521,7 @@ struct PreferencesRootView: View {
             .padding(.vertical, 12)
             .background(.bar)
         }
-        .frame(width: 716, height: 595)
+        .frame(width: 780, height: 595)
         .background(
             Group {
                 Button("") {
