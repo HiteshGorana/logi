@@ -3,6 +3,12 @@ import SwiftUI
 
 @main
 struct LogidSettingsApp: App {
+    @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
+
+    private var appTheme: AppTheme {
+        AppTheme(rawValue: appThemeRaw) ?? .system
+    }
+
     init() {
         if CommandLine.arguments.contains("--self-test") {
             let ok = MouseDiagramGeometry.runSelfTest() && ThumbPadGeometry.runSelfTest()
@@ -44,6 +50,7 @@ struct LogidSettingsApp: App {
     var body: some Scene {
         Window("Logid-C Settings", id: "settings") {
             PreferencesRootView()
+                .preferredColorScheme(appTheme.colorScheme)
         }
         .windowStyle(.automatic)
         .windowToolbarStyle(.unified(showsTitle: false))

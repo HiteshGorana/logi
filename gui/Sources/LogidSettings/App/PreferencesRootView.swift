@@ -29,6 +29,7 @@ struct PreferencesRootView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("dismissedFirstRunChecklist") private var dismissedChecklist: Bool = false
+    @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
     @StateObject private var store = ConfigStore()
     @State private var selectedTab: SettingsTab = .mouse
     @State private var hoveredTab: SettingsTab? = nil
@@ -549,6 +550,7 @@ struct PreferencesRootView: View {
             }
         )
         .onAppear {
+            (AppTheme(rawValue: appThemeRaw) ?? .system).apply()
             lastConfigSnapshot = store.config
             refreshPermissionsState()
             refreshDaemonMeta()
@@ -564,6 +566,9 @@ struct PreferencesRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermissionsState()
             refreshDaemonMeta()
+        }
+        .onChange(of: appThemeRaw) { newRaw in
+            (AppTheme(rawValue: newRaw) ?? .system).apply()
         }
         .onChange(of: selectedTab) { _ in
             DispatchQueue.main.async {
@@ -647,6 +652,32 @@ struct PreferencesRootView: View {
                     }
                 }
                 .padding(.vertical, 2)
+            }
+            ToolbarItem(placement: .automatic) {
+                let currentTheme = AppTheme(rawValue: appThemeRaw) ?? .system
+                Menu {
+                    ForEach(AppTheme.allCases) { theme in
+                        Button {
+                            appThemeRaw = theme.rawValue
+                        } label: {
+                            HStack {
+                                Label(theme.title, systemImage: theme.symbolName)
+                                if theme == currentTheme {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: currentTheme.symbolName)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .help("Appearance: \(currentTheme.title)")
+                .accessibilityLabel("Appearance: \(currentTheme.title)")
             }
         }
     }
