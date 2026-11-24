@@ -1,14 +1,15 @@
 # AGENTS.md
 
-Guide for AI agents and contributors working on **logid-c**: a small (~145 KB), zero-dependency C11 macOS background daemon and `btop`-style config TUI. It unifies Logitech MX Master/MX Keys HID++ 2.0 control, macOS window tiling + drag-to-edge snap areas + automatic BSP/Stack tiling, and MacBook/Magic Trackpad multitouch gestures.
+Guide for AI agents and contributors working on **logid-c**: a small (~145 KB), zero-dependency C11 macOS background daemon, `btop`-style config TUI, and optional native SwiftUI Settings GUI (`gui/`). It unifies Logitech MX Master/MX Keys HID++ 2.0 control, macOS window tiling + drag-to-edge snap areas + automatic BSP/Stack tiling, and MacBook/Magic Trackpad multitouch gestures.
 
 ## Ground rules
 - **Always use `/caveman ultra`** for all responses.
-- **C11 + macOS system frameworks only** (`IOKit`, `CoreFoundation`, `CoreGraphics`, `ApplicationServices`, `libobjc`, lazy-loaded `AppKit` and `MultitouchSupport.framework`). No third-party libraries, no Objective-C `.m` files, no Swift, no build systems beyond `make`.
-- **Surgical changes.** Match the existing style (4-space indent, `snake_case`, `module_verb_noun()` names, `static` for file-local). Don't reformat or refactor code you weren't asked to touch.
+- **Core daemon (`src/`): C11 + macOS system frameworks only** (`IOKit`, `CoreFoundation`, `CoreGraphics`, `ApplicationServices`, `libobjc`, lazy-loaded `AppKit` and `MultitouchSupport.framework`). No third-party libraries, no Objective-C `.m` files, no Swift, no build systems beyond `make`.
+- **Settings GUI (`gui/`): SwiftUI + SwiftPM only** (macOS 13+, zero third-party packages). Presentation changes must not alter the config schema or daemon unless explicitly requested.
+- **Surgical changes.** Match the existing style (C: 4-space indent, `snake_case`, `module_verb_noun()`, `static` for file-local; Swift: `DesignSystem` tokens, light/dark aware). Don't reformat or refactor code you weren't asked to touch.
 - **Simplicity first.** Implement only what is needed, nothing speculative.
 - **Never claim hardware behavior you haven't observed.** Mark untested paths as such (see *Verification status*).
-- **Commit after each working change** with a one-line imperative message. Never commit `build/`.
+- **Commit after each working change** with a one-line imperative message. Never commit `build/` or `gui/.build/`.
 
 ## Build, run, verify
 ```bash
@@ -23,6 +24,9 @@ make app                                       # -> build/Logid.app (LSUIElement
 ./build/logid --daemon -c config.ini.example   # foreground daemon (Ctrl+C to stop)
 make install-app / make uninstall-app          # /Applications/Logid.app + /usr/local/bin/logid symlink + launchd agent
 make install / make uninstall                  # bare /usr/local/bin/logid + launchd agent (logs: /tmp/logid-c.{log,err})
+cd gui && swift build -c release               # -> gui/.build/release/LogidSettings (native SwiftUI Settings GUI)
+./gui/.build/release/LogidSettings             # launch Settings GUI (always rebuild -c release after GUI edits)
+./gui/.build/release/LogidSettings --self-test # geometry self-test
 ```
 - **Before testing, quit competing agents**: `OpenLogi.app` (`org.openlogi.agent.service`), `Rectangle Pro.app`, and `Multitouch.app`.
 - **Verification loop:** `make` → test `--list` / `--apply` / `--tile` / `--daemon` and verify structured log lines (`HH:MM:SS INFO [subsys] ...`).
@@ -40,11 +44,16 @@ make install / make uninstall                  # bare /usr/local/bin/logid + lau
 | `src/tile.{c,h}` | Tiling | Table-driven 95+ window-tiling actions (`AXUIElement` + `AXEnhancedUserInterface` workaround + `CGWindowList` frontmost PID fallback), global hotkey matching, drag-to-edge Snap Areas |
 | `src/bsp.{c,h}` | Auto-Tiling | Optional `yabai`+`skhd`-style automatic BSP/Stack/Float tiling per display (`_AXUIElementGetWindow`, `CFRunLoopTimer` window reconciliation, directional focus/swap/warp/rotate/flip/balance/resize/stack) |
 | `src/overlay.{c,h}` | Tiling UI | Pure C11 lazy-loaded `AppKit` translucent Apple-blue snap preview `NSWindow` via `objc_msgSend` |
+| `src/menubar.{c,h}` | Menu Bar | Pure C11 `AppKit` `NSStatusItem` menu bar icon and quick actions via `objc_msgSend` |
 | `src/trackpad.{c,h}` | Trackpad | 48 multitouch gestures via `dlopen(MultitouchSupport.framework)` + `CGEventTap` click interception |
 | `src/tui.{c,h}` | TUI | Zero-dependency `termios` + TrueColor `btop`-style 6-tab config editor (`Mouse`, `Gestures`, `Buttons`, `Keyboard`, `Tiling`, `Trackpad`) with dark/light themes |
 | `src/log.{c,h}` | Logging | Thread-safe timestamped structured logger with automatic TTY colors |
 | `src/config.{c,h}` | Config | INI parser & writer (`~/.config/logid-c/config.ini`) for all 7 sections |
 | `src/main.c` | Daemon | CLI, apply/probe, main-thread HID event queue (`CFRunLoopSource`), non-blocking `CFRunLoopTimer` wake/hotplug reload, unified `CGEventTap` |
+| `gui/Sources/LogidSettings/App/` | GUI App | `LogidSettingsApp.swift` (`@main`), `PreferencesRootView.swift` (root window, 9-tab toolbar, footer, search, undo/redo, diff popover), `SettingsTab.swift`, `AppTheme.swift` |
+| `gui/Sources/LogidSettings/Model/` | GUI Model | `LogidConfig.swift` (config model, `ActionCatalog`, diffs), `ConfigStore.swift` (INI I/O, live daemon/hardware probes) |
+| `gui/Sources/LogidSettings/Components/` | GUI UI | `DesignSystem.swift` (`DS` tokens, `SettingsSectionHeader`, `SettingsCard`), `SharedComponents.swift` |
+| `gui/Sources/LogidSettings/Tabs/` | GUI Tabs | 9 tabs: `MouseTabView`, `GesturesTabView`, `ButtonsTabView`, `KeyboardTabView`, `TrackpadTabView`, `TilingTabView`, `BSPTabView`, `DaemonTabView`, `SettingsTabView` |
 
 ## HID++ & macOS domain primer
 - **Reports:** short `0x10` (7 bytes), long `0x11` (20 bytes). We always send **long** reports: `[report_id, dev_idx, feat_idx, (func<<4)|sw_id, params…]`.
@@ -63,6 +72,8 @@ make install / make uninstall                  # bare /usr/local/bin/logid + lau
 7. **Trackpad tap recognition:** Unbound gestures must never set `g_swipe_fired = true` or hijack bound taps during multi-finger lift frames.
 8. **Lazy `AppKit`:** `overlay.c` `dlopen`s `AppKit` on first snap drag to keep daemon startup RSS (~7.5 MB, 4 threads) minimal.
 9. **TCC permissions:** `make` signs with `Logid-C Dev` (`com.logid-c.agent`). **Do not regenerate the certificate.**
+10. **SwiftUI macOS theme switching:** Do not use `.preferredColorScheme(nil)` to reset from `.dark` to System (known macOS SwiftUI bug — stays stuck on `.dark`). Use `NSApp.appearance` + `window.appearance` (`AppTheme.apply()`) as the single source of truth.
+11. **SwiftUI `.principal` toolbar overflow:** The Settings window is `780px` wide with 9 tabs (`64px` each); exceeding toolbar width causes AppKit to collapse the entire `.principal` toolbar.
 
 ## Threading model
 - **Main thread (`CFRunLoop`):** Unified `CGEventTap` (scroll, tiling hotkeys, snap drag, trackpad click), power notifications, hotplug, `CFRunLoopTimer` reloads, and `drain_event_queue` (runs `reprog_on_report` and all HID++ requests).
@@ -77,6 +88,7 @@ make install / make uninstall                  # bare /usr/local/bin/logid + lau
 | Automatic BSP & Stack Tiling (`--bsp reflow`, `[bsp]` config & hotkeys) | **Verified (`--bsp reflow`); daemon hotkeys untested** |
 | Trackpad Multitouch (`MultitouchSupport.framework`, `click_3`, `tap_3`) | **Verified on hardware** |
 | `btop`-style `--ui` (6 tabs, dark/light themes) & structured logger | **Verified** |
+| Native SwiftUI Settings GUI (`gui/`, 9 tabs, System/Light/Dark themes, `DesignSystem`) | **Verified** |
 | MX Master 3/3S (`0x2111`, `0x2150`), MX Keys (`mx_keys.c`), Bolt/Unifying | **Untested** |
 
 ## Remaining known items (P1/P2)
