@@ -401,6 +401,8 @@ struct Annotation: Identifiable, Equatable {
     var stepNumber: Int = 1
     var blurMode: BlurMode = .pixelate
     var blurScale: CGFloat = 12
+    var isHidden: Bool = false
+    var isLocked: Bool = false
 
     var center: CGPoint {
         CGPoint(x: rect.midX, y: rect.midY)
@@ -833,8 +835,32 @@ final class AnnotationStore: ObservableObject {
         nextStepCounter = 1
     }
 
+    func toggleHidden(_ id: UUID) {
+        guard let idx = annotations.firstIndex(where: { $0.id == id }) else { return }
+        pushUndoSnapshot()
+        annotations[idx].isHidden.toggle()
+        if annotations[idx].isHidden { selectedIDs.remove(id) }
+    }
+
+    func toggleLocked(_ id: UUID) {
+        guard let idx = annotations.firstIndex(where: { $0.id == id }) else { return }
+        pushUndoSnapshot()
+        annotations[idx].isLocked.toggle()
+        if annotations[idx].isLocked { selectedIDs.remove(id) }
+    }
+
+    func moveLayer(_ id: UUID, delta: Int) {
+        guard let idx = annotations.firstIndex(where: { $0.id == id }) else { return }
+        let target = idx + delta
+        guard target >= 0 && target < annotations.count else { return }
+        pushUndoSnapshot()
+        let item = annotations.remove(at: idx)
+        annotations.insert(item, at: target)
+    }
+
     func hitTestAnnotation(at imagePoint: CGPoint, tolerance: CGFloat) -> UUID? {
         for ann in annotations.reversed() {
+            if ann.isHidden || ann.isLocked { continue }
             if ann.hitTestBody(imagePoint, tolerance: tolerance) {
                 return ann.id
             }

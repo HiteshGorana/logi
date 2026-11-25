@@ -164,6 +164,9 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
                                   kCGEventFlagMaskAlternate | kCGEventFlagMaskShift;
         if (kc == 7 /* kVK_ANSI_X */ &&
             (fl & mods) == (kCGEventFlagMaskCommand | kCGEventFlagMaskShift)) {
+            if (CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0) {
+                return NULL;
+            }
             log_info("screenshot", "Capture Area (Cmd+Shift+X)");
             launch_screenshot_tool();
             return NULL;

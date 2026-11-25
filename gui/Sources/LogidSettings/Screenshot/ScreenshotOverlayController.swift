@@ -177,7 +177,8 @@ final class ScreenshotOverlayController {
         let mouseLoc = NSEvent.mouseLocation
         for screen in NSScreen.screens {
             let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
-            guard let cgFrozen = CGDisplayCreateImage(displayID) else { continue }
+            let cgFrozen: CGImage? = CGDisplayCreateImage(displayID) ?? Self.fallbackCaptureDisplay(displayID: displayID)
+            guard let cgFrozen else { continue }
             let frozenImage = NSImage(cgImage: cgFrozen, size: screen.frame.size)
             let snapWindows = enumerateWindows(on: screen)
 
@@ -222,6 +223,27 @@ final class ScreenshotOverlayController {
             return
         }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private static func fallbackCaptureDisplay(displayID: CGDirectDisplayID) -> CGImage? {
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("logid-freeze-\(UUID().uuidString).bmp")
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        proc.arguments = ["-x", "-t", "bmp", "-D", "\(displayID == CGMainDisplayID() ? 1 : 2)", tmp.path]
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+        } catch {
+            return nil
+        }
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        guard proc.terminationStatus == 0,
+              let img = NSImage(contentsOf: tmp),
+              let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        return cg
     }
 
     private func enumerateWindows(on screen: NSScreen) -> [SnapWindowInfo] {
