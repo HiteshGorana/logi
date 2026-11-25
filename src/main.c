@@ -46,7 +46,9 @@ static int g_last_battery = -1;
 static CFRunLoopRef g_main_rl = NULL;
 static CFRunLoopSourceRef g_event_src = NULL;
 static CFRunLoopTimerRef g_reload_timer = NULL;
+static CFRunLoopTimerRef g_perm_timer = NULL;
 static CFMachPortRef g_scroll_tap = NULL;
+static CFRunLoopSourceRef g_tap_src = NULL;
 static io_connect_t g_pwr_root = IO_OBJECT_NULL;
 static const char *g_config_path = NULL;
 
@@ -554,6 +556,35 @@ static void hotplug_cb(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef dev
     schedule_reload(0.5);
 }
 
+static void perm_retry_timer_cb(CFRunLoopTimerRef timer, void *info) {
+    (void)timer;
+    (void)info;
+    if (g_scroll_tap) return;
+    if (!AXIsProcessTrusted()) return;
+
+    g_scroll_tap = CGEventTapCreate(
+        kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+        CGEventMaskBit(kCGEventScrollWheel) |
+        CGEventMaskBit(kCGEventKeyDown) |
+        CGEventMaskBit(kCGEventMouseMoved) |
+        CGEventMaskBit(kCGEventLeftMouseDown) |
+        CGEventMaskBit(kCGEventLeftMouseDragged) |
+        CGEventMaskBit(kCGEventLeftMouseUp),
+        scroll_tap_cb, NULL);
+    if (!g_scroll_tap) return;
+
+    g_tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_scroll_tap, 0);
+    CFRunLoopAddSource(g_main_rl, g_tap_src, kCFRunLoopCommonModes);
+    CGEventTapEnable(g_scroll_tap, true);
+    log_info("daemon", "Accessibility granted — event tap attached live");
+
+    if (g_perm_timer) {
+        CFRunLoopTimerInvalidate(g_perm_timer);
+        CFRelease(g_perm_timer);
+        g_perm_timer = NULL;
+    }
+}
+
 static int run_daemon(const char *cfg_path) {
     int lock_fd = open(DAEMON_PID_FILE, O_CREAT | O_RDWR, 0644);
     if (lock_fd >= 0) {
@@ -621,13 +652,18 @@ static int run_daemon(const char *cfg_path) {
         CGEventMaskBit(kCGEventLeftMouseDragged) |
         CGEventMaskBit(kCGEventLeftMouseUp),
         scroll_tap_cb, NULL);
-    CFRunLoopSourceRef tap_src = NULL;
     if (g_scroll_tap) {
-        tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_scroll_tap, 0);
-        CFRunLoopAddSource(g_main_rl, tap_src, kCFRunLoopCommonModes);
+        g_tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_scroll_tap, 0);
+        CFRunLoopAddSource(g_main_rl, g_tap_src, kCFRunLoopCommonModes);
         CGEventTapEnable(g_scroll_tap, true);
     } else {
-        log_warn("daemon", "CGEventTapCreate failed (grant Accessibility permission)");
+        log_warn("daemon", "CGEventTapCreate failed (grant Accessibility permission); will auto-attach when granted");
+        g_perm_timer = CFRunLoopTimerCreate(
+            kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 2.0, 2.0,
+            0, 0, perm_retry_timer_cb, NULL);
+        if (g_perm_timer) {
+            CFRunLoopAddTimer(g_main_rl, g_perm_timer, kCFRunLoopCommonModes);
+        }
     }
 
     log_info("daemon", "Ready | hid=%zu trackpad=%d tiling=%s bsp=%s (Ctrl+C to stop)",
@@ -640,14 +676,20 @@ static int run_daemon(const char *cfg_path) {
     bsp_stop();
     trackpad_stop();
 
+    if (g_perm_timer) {
+        CFRunLoopTimerInvalidate(g_perm_timer);
+        CFRelease(g_perm_timer);
+        g_perm_timer = NULL;
+    }
     if (g_reload_timer) {
         CFRunLoopTimerInvalidate(g_reload_timer);
         CFRelease(g_reload_timer);
         g_reload_timer = NULL;
     }
-    if (tap_src) {
-        CFRunLoopRemoveSource(g_main_rl, tap_src, kCFRunLoopCommonModes);
-        CFRelease(tap_src);
+    if (g_tap_src) {
+        CFRunLoopRemoveSource(g_main_rl, g_tap_src, kCFRunLoopCommonModes);
+        CFRelease(g_tap_src);
+        g_tap_src = NULL;
     }
     if (g_scroll_tap) {
         CFRelease(g_scroll_tap);

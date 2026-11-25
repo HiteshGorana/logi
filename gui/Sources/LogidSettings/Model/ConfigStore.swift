@@ -493,9 +493,23 @@ final class ConfigStore: ObservableObject {
         </plist>
         """
         do {
-            try plist.write(to: plistURL, atomically: true, encoding: .utf8)
+            let domain = "gui/\(getuid())"
+            let service = "\(domain)/com.logid-c.agent"
+            _ = Self.runProcess("/bin/launchctl", args: ["bootout", service])
             _ = Self.runProcess("/bin/launchctl", args: ["unload", plistURL.path])
-            let rc = Self.runProcess("/bin/launchctl", args: ["load", plistURL.path])
+            stopDaemonProcess()
+            usleep(250_000)
+
+            _ = Self.runProcess(bin, args: ["--request-permissions"])
+
+            try plist.write(to: plistURL, atomically: true, encoding: .utf8)
+            var rc = Self.runProcess("/bin/launchctl", args: ["bootstrap", domain, plistURL.path])
+            if rc != 0 {
+                rc = Self.runProcess("/bin/launchctl", args: ["load", "-w", plistURL.path])
+            }
+            if rc == 0 {
+                _ = Self.runProcess("/bin/launchctl", args: ["kickstart", "-k", service])
+            }
             statusMessage = rc == 0 ? "Daemon installed & started" : "Installed plist (launchctl exit \(rc))"
         } catch {
             statusMessage = "Install failed: \(error.localizedDescription)"
