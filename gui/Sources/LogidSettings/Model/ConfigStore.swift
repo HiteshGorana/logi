@@ -7,6 +7,7 @@ final class ConfigStore: ObservableObject {
     @Published var live = LiveDeviceInfo()
     @Published var statusMessage: String = ""
     @Published var isDirty: Bool = false
+    @Published var isUpdatingLaunchAgent: Bool = false
     @Published private(set) var savedConfig = LogidConfig()
     private var undoStack: [LogidConfig] = []
     private var redoStack: [LogidConfig] = []
@@ -492,39 +493,69 @@ final class ConfigStore: ObservableObject {
         </dict>
         </plist>
         """
-        do {
-            let domain = "gui/\(getuid())"
-            let service = "\(domain)/com.logid-c.agent"
-            _ = Self.runProcess("/bin/launchctl", args: ["bootout", service])
-            _ = Self.runProcess("/bin/launchctl", args: ["unload", plistURL.path])
-            stopDaemonProcess()
-            usleep(250_000)
+        guard !isUpdatingLaunchAgent else { return }
+        isUpdatingLaunchAgent = true
+        statusMessage = "Installing daemon..."
+        let plistPath = plistURL
+        DispatchQueue.global(qos: .userInitiated).async {
+            let msg: String
+            do {
+                let domain = "gui/\(getuid())"
+                let service = "\(domain)/com.logid-c.agent"
+                _ = Self.runProcess("/bin/launchctl", args: ["bootout", service])
+                _ = Self.runProcess("/bin/launchctl", args: ["unload", plistPath.path])
+                if let s = try? String(contentsOfFile: "/tmp/logid-c.pid", encoding: .utf8),
+                   let pid = pid_t(s.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 {
+                    _ = kill(pid, SIGTERM)
+                }
+                usleep(250_000)
 
-            _ = Self.runProcess(bin, args: ["--request-permissions"])
+                _ = Self.runProcess(bin, args: ["--request-permissions"])
 
-            try plist.write(to: plistURL, atomically: true, encoding: .utf8)
-            var rc = Self.runProcess("/bin/launchctl", args: ["bootstrap", domain, plistURL.path])
-            if rc != 0 {
-                rc = Self.runProcess("/bin/launchctl", args: ["load", "-w", plistURL.path])
+                try plist.write(to: plistPath, atomically: true, encoding: .utf8)
+                var rc = Self.runProcess("/bin/launchctl", args: ["bootstrap", domain, plistPath.path])
+                if rc != 0 {
+                    rc = Self.runProcess("/bin/launchctl", args: ["load", "-w", plistPath.path])
+                }
+                if rc == 0 {
+                    _ = Self.runProcess("/bin/launchctl", args: ["kickstart", "-k", service])
+                }
+                msg = rc == 0 ? "Daemon installed & started" : "Installed plist (launchctl exit \(rc))"
+            } catch {
+                msg = "Install failed: \(error.localizedDescription)"
             }
-            if rc == 0 {
-                _ = Self.runProcess("/bin/launchctl", args: ["kickstart", "-k", service])
+            DispatchQueue.main.async {
+                self.live.daemonInstalled = FileManager.default.fileExists(atPath: plistPath.path)
+                self.isUpdatingLaunchAgent = false
+                self.statusMessage = msg
+                self.scheduleRefresh()
             }
-            statusMessage = rc == 0 ? "Daemon installed & started" : "Installed plist (launchctl exit \(rc))"
-        } catch {
-            statusMessage = "Install failed: \(error.localizedDescription)"
         }
-        scheduleRefresh()
     }
 
     func uninstallDaemon() {
-        if FileManager.default.fileExists(atPath: plistURL.path) {
-            _ = Self.runProcess("/bin/launchctl", args: ["unload", plistURL.path])
-            try? FileManager.default.removeItem(at: plistURL)
+        guard !isUpdatingLaunchAgent else { return }
+        isUpdatingLaunchAgent = true
+        statusMessage = "Uninstalling daemon..."
+        let plistPath = plistURL
+        DispatchQueue.global(qos: .userInitiated).async {
+            if FileManager.default.fileExists(atPath: plistPath.path) {
+                let service = "gui/\(getuid())/com.logid-c.agent"
+                _ = Self.runProcess("/bin/launchctl", args: ["bootout", service])
+                _ = Self.runProcess("/bin/launchctl", args: ["unload", plistPath.path])
+                try? FileManager.default.removeItem(at: plistPath)
+            }
+            if let s = try? String(contentsOfFile: "/tmp/logid-c.pid", encoding: .utf8),
+               let pid = pid_t(s.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 {
+                _ = kill(pid, SIGTERM)
+            }
+            DispatchQueue.main.async {
+                self.live.daemonInstalled = FileManager.default.fileExists(atPath: plistPath.path)
+                self.isUpdatingLaunchAgent = false
+                self.statusMessage = "Daemon uninstalled"
+                self.scheduleRefresh()
+            }
         }
-        stopDaemonProcess()
-        statusMessage = "Daemon uninstalled"
-        scheduleRefresh()
     }
 
     func startDaemon() {

@@ -171,7 +171,15 @@ struct DaemonTabView: View {
                             .truncationMode(.middle)
                     }
                     Spacer()
-                    if store.live.daemonInstalled {
+                    if store.isUpdatingLaunchAgent {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(store.live.daemonInstalled ? "Uninstalling…" : "Installing…")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if store.live.daemonInstalled {
                         Button("Uninstall", role: .destructive) {
                             store.uninstallDaemon()
                         }

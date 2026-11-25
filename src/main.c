@@ -49,6 +49,9 @@ static CFRunLoopTimerRef g_reload_timer = NULL;
 static CFRunLoopTimerRef g_perm_timer = NULL;
 static CFMachPortRef g_scroll_tap = NULL;
 static CFRunLoopSourceRef g_tap_src = NULL;
+static CFMachPortRef g_passive_tap = NULL;
+static CFRunLoopSourceRef g_passive_tap_src = NULL;
+static bool g_passive_tap_has_move = false;
 static io_connect_t g_pwr_root = IO_OBJECT_NULL;
 static const char *g_config_path = NULL;
 
@@ -93,11 +96,14 @@ static void on_trackpad_gesture(void *ctx, trackpad_gesture_t g, action_kind_t a
     inject_action(act);
 }
 
+static bool g_reloading = false;
+
 static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
                                 CGEventRef event, void *refcon) {
     (void)proxy;
     (void)refcon;
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        if (g_reloading) return event;
         if (g_scroll_tap) {
             log_warn("daemon", "Event tap disabled by macOS; re-enabling");
             CGEventTapEnable(g_scroll_tap, true);
@@ -107,31 +113,6 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
     if (type == kCGEventLeftMouseDown) {
         if (g_trackpad_enabled && trackpad_handle_left_click()) {
             return NULL; /* swallow native left click when 3/4-finger or corner click matched */
-        }
-        if (g_tiling_enabled && g_tiling_snap_areas) {
-            tile_snap_on_mouse_down(CGEventGetLocation(event));
-        }
-        return event;
-    }
-    if (type == kCGEventLeftMouseDragged) {
-        if (g_tiling_enabled && g_tiling_snap_areas) {
-            tile_snap_on_mouse_drag(CGEventGetLocation(event), g_tiling_gap);
-        }
-        return event;
-    }
-    if (type == kCGEventLeftMouseUp) {
-        if (g_tiling_enabled && g_tiling_snap_areas) {
-            tile_action_t act = tile_snap_on_mouse_up(CGEventGetLocation(event), g_tiling_gap);
-            if (act != TILE_NONE) {
-                const tile_meta_t *m = tile_get_meta(act);
-                log_info("snap", "%s", m ? m->name : "?");
-            }
-        }
-        return event;
-    }
-    if (type == kCGEventMouseMoved) {
-        if (bsp_is_active()) {
-            bsp_on_mouse_moved(CGEventGetLocation(event));
         }
         return event;
     }
@@ -206,6 +187,88 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
     return event;
 }
 
+/* Listen-only tap: WindowServer never waits on this callback, so snap-area AX IPC
+   and BSP focus-follows-mouse can never lag or hang the mouse cursor. */
+static CGEventRef passive_tap_cb(CGEventTapProxy proxy, CGEventType type,
+                                 CGEventRef event, void *refcon) {
+    (void)proxy;
+    (void)refcon;
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        if (!g_reloading && g_passive_tap) {
+            CGEventTapEnable(g_passive_tap, true);
+        }
+        return event;
+    }
+    if (type == kCGEventLeftMouseDown) {
+        if (g_tiling_enabled && g_tiling_snap_areas) {
+            tile_snap_on_mouse_down(CGEventGetLocation(event));
+        }
+    } else if (type == kCGEventLeftMouseDragged) {
+        if (g_tiling_enabled && g_tiling_snap_areas) {
+            tile_snap_on_mouse_drag(CGEventGetLocation(event), g_tiling_gap);
+        }
+    } else if (type == kCGEventLeftMouseUp) {
+        if (g_tiling_enabled && g_tiling_snap_areas) {
+            tile_action_t act = tile_snap_on_mouse_up(CGEventGetLocation(event), g_tiling_gap);
+            if (act != TILE_NONE) {
+                const tile_meta_t *m = tile_get_meta(act);
+                log_info("snap", "%s", m ? m->name : "?");
+            }
+        }
+    } else if (type == kCGEventMouseMoved) {
+        if (bsp_is_active()) {
+            bsp_on_mouse_moved(CGEventGetLocation(event));
+        }
+    }
+    return event;
+}
+
+static void detach_passive_tap(void) {
+    if (g_passive_tap_src) {
+        CFRunLoopRemoveSource(g_main_rl, g_passive_tap_src, kCFRunLoopCommonModes);
+        CFRelease(g_passive_tap_src);
+        g_passive_tap_src = NULL;
+    }
+    if (g_passive_tap) {
+        CFRelease(g_passive_tap);
+        g_passive_tap = NULL;
+    }
+    g_passive_tap_has_move = false;
+}
+
+static void attach_passive_tap(void) {
+    detach_passive_tap();
+    bool want_move = bsp_is_active();
+    CGEventMask mask = CGEventMaskBit(kCGEventLeftMouseDown) |
+                       CGEventMaskBit(kCGEventLeftMouseDragged) |
+                       CGEventMaskBit(kCGEventLeftMouseUp);
+    if (want_move) mask |= CGEventMaskBit(kCGEventMouseMoved);
+    g_passive_tap = CGEventTapCreate(
+        kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
+        mask, passive_tap_cb, NULL);
+    if (g_passive_tap) {
+        g_passive_tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_passive_tap, 0);
+        CFRunLoopAddSource(g_main_rl, g_passive_tap_src, kCFRunLoopCommonModes);
+        CGEventTapEnable(g_passive_tap, true);
+        g_passive_tap_has_move = want_move;
+    }
+}
+
+static bool attach_event_taps(void) {
+    g_scroll_tap = CGEventTapCreate(
+        kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+        CGEventMaskBit(kCGEventScrollWheel) |
+        CGEventMaskBit(kCGEventKeyDown) |
+        CGEventMaskBit(kCGEventLeftMouseDown),
+        scroll_tap_cb, NULL);
+    if (!g_scroll_tap) return false;
+    g_tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_scroll_tap, 0);
+    CFRunLoopAddSource(g_main_rl, g_tap_src, kCFRunLoopCommonModes);
+    CGEventTapEnable(g_scroll_tap, true);
+    attach_passive_tap();
+    return true;
+}
+
 static void handle_signal(int sig) {
     if (sig == SIGHUP) {
         g_sighup = 1;
@@ -219,7 +282,7 @@ static void handle_signal(int sig) {
     if (g_main_rl) CFRunLoopStop(g_main_rl);
 }
 
-static void daemon_reload(const char *cfg_path);
+static int daemon_reload(const char *cfg_path);
 
 /* Runs on the endpoint's HID callback thread: only enqueues and wakes main run loop. */
 static void on_hidpp_event(void *ctx, const uint8_t *report, size_t len) {
@@ -271,10 +334,10 @@ static void drain_event_queue(void *info) {
     }
 }
 
-static void apply_to_device(hid_endpoint_t *ep, uint8_t dev_idx,
+static bool apply_to_device(hid_endpoint_t *ep, uint8_t dev_idx,
                             const logid_config_t *cfg, bool arm_reprog) {
     uint8_t maj = 0, min = 0;
-    if (!hidpp_ping(ep, dev_idx, &maj, &min)) return;
+    if (!hidpp_ping(ep, dev_idx, &maj, &min)) return false;
 
     char name[128] = "(unknown)";
     uint8_t dev_type = 0xFF;
@@ -332,6 +395,7 @@ static void apply_to_device(hid_endpoint_t *ep, uint8_t dev_idx,
             }
         }
     }
+    return true;
 }
 
 static void daemon_close_endpoints(bool restore_devices) {
@@ -356,9 +420,10 @@ static void daemon_close_endpoints(bool restore_devices) {
     pthread_mutex_unlock(&g_evq_lock);
 }
 
-static void daemon_reload(const char *cfg_path) {
+static int daemon_reload(const char *cfg_path) {
     /* Pause event tap during synchronous BLE/HID++ I/O so macOS never stalls
        mouse/keyboard input or times out the tap. */
+    g_reloading = true;
     if (g_scroll_tap) CGEventTapEnable(g_scroll_tap, false);
     g_last_reload = time(NULL);
     daemon_close_endpoints(false);
@@ -405,19 +470,20 @@ static void daemon_reload(const char *cfg_path) {
     menubar_set_enabled(cfg.menubar_enabled);
 
     g_last_battery = -1;
+    int applied = 0;
     g_ep_count = hid_transport_open_all(g_eps, MAX_ENDPOINTS);
     for (size_t i = 0; i < g_ep_count; i++) {
         const hid_endpoint_info_t *info = hid_transport_info(g_eps[i]);
         if (info->kind == TRANSPORT_BOLT || info->kind == TRANSPORT_UNIFYING) {
             for (uint8_t slot = 1; slot <= 6; slot++) {
-                apply_to_device(g_eps[i], slot, &cfg, true);
+                if (apply_to_device(g_eps[i], slot, &cfg, true)) applied++;
                 if (g_last_battery < 0) {
                     hidpp_battery_t b = hidpp_get_battery(g_eps[i], slot);
                     if (b.present) g_last_battery = b.level;
                 }
             }
         } else {
-            apply_to_device(g_eps[i], HIDPP_DEV_DIRECT, &cfg, true);
+            if (apply_to_device(g_eps[i], HIDPP_DEV_DIRECT, &cfg, true)) applied++;
             if (g_last_battery < 0) {
                 hidpp_battery_t b = hidpp_get_battery(g_eps[i], HIDPP_DEV_DIRECT);
                 if (b.present) g_last_battery = b.level;
@@ -427,8 +493,15 @@ static void daemon_reload(const char *cfg_path) {
     }
     menubar_update(g_last_battery, bsp_is_active(), bsp_layout_name(bsp_get_layout()));
     g_last_reload = time(NULL);
-    if (g_scroll_tap) CGEventTapEnable(g_scroll_tap, true);
+    g_reloading = false;
+    if (g_scroll_tap) {
+        CGEventTapEnable(g_scroll_tap, true);
+        if (!g_passive_tap || g_passive_tap_has_move != bsp_is_active()) {
+            attach_passive_tap();
+        }
+    }
     fflush(stdout);
+    return applied;
 }
 
 static void apply_once(const char *cfg_path) {
@@ -502,6 +575,11 @@ static void probe_device(hid_endpoint_t *ep, uint8_t dev_idx, bool show_features
     }
 }
 
+static int            g_reload_retries = 0;
+static CFAbsoluteTime g_reload_fire_at = 0.0;
+
+static void schedule_reload(double delay_sec);
+
 static void reload_timer_cb(CFRunLoopTimerRef timer, void *info) {
     (void)timer;
     (void)info;
@@ -509,17 +587,30 @@ static void reload_timer_cb(CFRunLoopTimerRef timer, void *info) {
         CFRelease(g_reload_timer);
         g_reload_timer = NULL;
     }
-    daemon_reload(g_config_path);
+    g_reload_fire_at = 0.0;
+    int applied = daemon_reload(g_config_path);
+    if (applied == 0 && g_reload_retries < 5) {
+        g_reload_retries++;
+        double delay = g_reload_retries <= 2 ? (2.0 * (double)(1 << (g_reload_retries - 1))) : 8.0;
+        log_info("daemon", "No HID++ devices responded; retrying reload in %.1fs (%d/5)",
+                 delay, g_reload_retries);
+        schedule_reload(delay);
+    } else {
+        g_reload_retries = 0;
+    }
 }
 
 static void schedule_reload(double delay_sec) {
     if (!g_main_rl) return;
+    CFAbsoluteTime fire_at = CFAbsoluteTimeGetCurrent() + delay_sec;
+    /* Never shorten an already-pending longer timer (e.g. hotplug 1.5s vs wake/backoff). */
+    if (g_reload_timer && g_reload_fire_at >= fire_at) return;
     if (g_reload_timer) {
         CFRunLoopTimerInvalidate(g_reload_timer);
         CFRelease(g_reload_timer);
         g_reload_timer = NULL;
     }
-    CFAbsoluteTime fire_at = CFAbsoluteTimeGetCurrent() + delay_sec;
+    g_reload_fire_at = fire_at;
     g_reload_timer = CFRunLoopTimerCreate(kCFAllocatorDefault, fire_at, 0.0, 0, 0,
                                           reload_timer_cb, NULL);
     if (g_reload_timer) {
@@ -536,6 +627,7 @@ static void power_cb(void *refcon, io_service_t service, uint32_t msg_type, void
             IOAllowPowerChange(g_pwr_root, (long)msg_arg);
             break;
         case kIOMessageSystemHasPoweredOn:
+            g_reload_retries = 0;
             log_info("daemon", "System woke from sleep; scheduling reload in 1.5s");
             schedule_reload(1.5);
             break;
@@ -552,8 +644,9 @@ static void hotplug_cb(void *ctx, IOReturn res, void *sender, IOHIDDeviceRef dev
     /* IOHIDManager fires matching callbacks immediately on startup for already-attached devices;
      * debounce reloads within 3 seconds of the last reload. */
     if (time(NULL) - g_last_reload < 3) return;
-    log_info("daemon", "Logitech device connected; scheduling reload in 0.5s");
-    schedule_reload(0.5);
+    g_reload_retries = 0;
+    log_info("daemon", "Logitech device connected; scheduling reload in 1.5s");
+    schedule_reload(1.5);
 }
 
 static void perm_retry_timer_cb(CFRunLoopTimerRef timer, void *info) {
@@ -561,21 +654,8 @@ static void perm_retry_timer_cb(CFRunLoopTimerRef timer, void *info) {
     (void)info;
     if (g_scroll_tap) return;
     if (!AXIsProcessTrusted()) return;
+    if (!attach_event_taps()) return;
 
-    g_scroll_tap = CGEventTapCreate(
-        kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
-        CGEventMaskBit(kCGEventScrollWheel) |
-        CGEventMaskBit(kCGEventKeyDown) |
-        CGEventMaskBit(kCGEventMouseMoved) |
-        CGEventMaskBit(kCGEventLeftMouseDown) |
-        CGEventMaskBit(kCGEventLeftMouseDragged) |
-        CGEventMaskBit(kCGEventLeftMouseUp),
-        scroll_tap_cb, NULL);
-    if (!g_scroll_tap) return;
-
-    g_tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_scroll_tap, 0);
-    CFRunLoopAddSource(g_main_rl, g_tap_src, kCFRunLoopCommonModes);
-    CGEventTapEnable(g_scroll_tap, true);
     log_info("daemon", "Accessibility granted — event tap attached live");
 
     if (g_perm_timer) {
@@ -616,7 +696,11 @@ static int run_daemon(const char *cfg_path) {
     }
 
     log_info("daemon", "Starting logid-c (config: %s)", cfg_path ? cfg_path : "~/.config/logid-c/config.ini");
-    daemon_reload(cfg_path);
+    if (daemon_reload(cfg_path) == 0) {
+        g_reload_retries = 1;
+        log_info("daemon", "No HID++ devices responded at startup; retrying reload in 2.0s (1/5)");
+        schedule_reload(2.0);
+    }
 
     IONotificationPortRef pwr_port = NULL;
     io_object_t pwr_notifier = IO_OBJECT_NULL;
@@ -642,21 +726,8 @@ static int run_daemon(const char *cfg_path) {
         IOHIDManagerOpen(mgr, kIOHIDOptionsTypeNone);
     }
 
-    /* Event tap for thumbwheel volume + tiling hotkeys + snap areas + trackpad click gestures */
-    g_scroll_tap = CGEventTapCreate(
-        kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
-        CGEventMaskBit(kCGEventScrollWheel) |
-        CGEventMaskBit(kCGEventKeyDown) |
-        CGEventMaskBit(kCGEventMouseMoved) |
-        CGEventMaskBit(kCGEventLeftMouseDown) |
-        CGEventMaskBit(kCGEventLeftMouseDragged) |
-        CGEventMaskBit(kCGEventLeftMouseUp),
-        scroll_tap_cb, NULL);
-    if (g_scroll_tap) {
-        g_tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_scroll_tap, 0);
-        CFRunLoopAddSource(g_main_rl, g_tap_src, kCFRunLoopCommonModes);
-        CGEventTapEnable(g_scroll_tap, true);
-    } else {
+    /* Active tap for scroll/hotkeys/trackpad-click + listen-only tap for snap/FFM */
+    if (!attach_event_taps()) {
         log_warn("daemon", "CGEventTapCreate failed (grant Accessibility permission); will auto-attach when granted");
         g_perm_timer = CFRunLoopTimerCreate(
             kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 2.0, 2.0,
@@ -686,6 +757,7 @@ static int run_daemon(const char *cfg_path) {
         CFRelease(g_reload_timer);
         g_reload_timer = NULL;
     }
+    detach_passive_tap();
     if (g_tap_src) {
         CFRunLoopRemoveSource(g_main_rl, g_tap_src, kCFRunLoopCommonModes);
         CFRelease(g_tap_src);
