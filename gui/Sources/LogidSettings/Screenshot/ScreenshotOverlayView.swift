@@ -72,7 +72,7 @@ struct ScreenshotOverlayView: View {
                 if let sel = selectionRect {
                     var dim = Path(fullRect)
                     dim.addRect(sel)
-                    ctx.fill(dim, with: .color(Color.black.opacity(0.40)), style: FillStyle(eoFill: true))
+                    ctx.fill(dim, with: .color(Color.black.opacity(0.45)), style: FillStyle(eoFill: true))
 
                     // Render annotations clipped to selection
                     ctx.drawLayer { layerCtx in
@@ -84,10 +84,11 @@ struct ScreenshotOverlayView: View {
                         }
                     }
 
-                    // Selection 1.5px accent outline
+                    // 1px black 30% outer stroke + 1.5px accent outline
+                    ctx.stroke(Path(sel.insetBy(dx: -1.0, dy: -1.0)), with: .color(Color.black.opacity(0.30)), lineWidth: 1.0)
                     ctx.stroke(Path(sel), with: .color(Color.accentColor), lineWidth: 1.5)
 
-                    // 8 round white selection handles with shadow
+                    // 8 round 10pt white selection handles with shadow
                     for h in selectionHandles {
                         let p = selectionHandlePoint(h, in: sel)
                         let r: CGFloat = 5
@@ -96,7 +97,7 @@ struct ScreenshotOverlayView: View {
                             shCtx.addFilter(.shadow(color: .black.opacity(0.35), radius: 3, y: 1))
                             shCtx.fill(circle, with: .color(.white))
                         }
-                        ctx.stroke(circle, with: .color(Color.accentColor.opacity(0.6)), lineWidth: 1)
+                        ctx.stroke(circle, with: .color(Color.black.opacity(0.20)), lineWidth: 0.75)
                     }
 
                     // Selected annotation handles
@@ -104,7 +105,7 @@ struct ScreenshotOverlayView: View {
                         drawAnnotationSelection(ann, showHandles: store.selectedIDs.count == 1, in: &ctx)
                     }
                 } else {
-                    ctx.fill(Path(fullRect), with: .color(Color.black.opacity(0.40)))
+                    ctx.fill(Path(fullRect), with: .color(Color.black.opacity(0.45)))
                     if let hw = hoveredWindow {
                         ctx.fill(Path(hw.frame), with: .color(Color.accentColor.opacity(0.14)))
                         ctx.stroke(Path(hw.frame), with: .color(Color.accentColor), lineWidth: 2)
@@ -177,16 +178,34 @@ struct ScreenshotOverlayView: View {
                     .allowsHitTesting(false)
             }
 
-            // Size chip above top-left of selection
+            // Size chip 8pt above top-left (flips inside if no room); shows "W × H" and x,y while dragging
             if let sel = selectionRect {
-                let chipY = sel.minY > 34 ? sel.minY - 18 : sel.minY + 18
-                Text("\(Int(sel.width.rounded())) × \(Int(sel.height.rounded()))")
+                let draggingSel: Bool = {
+                    switch dragMode {
+                    case .creatingSelection, .movingSelection, .resizingSelection: return true
+                    default: return false
+                    }
+                }()
+                let chipLabel = draggingSel
+                    ? "\(Int(sel.width.rounded())) × \(Int(sel.height.rounded()))  \(Int(sel.minX.rounded())), \(Int(sel.minY.rounded()))"
+                    : "\(Int(sel.width.rounded())) × \(Int(sel.height.rounded()))"
+                let chipH: CGFloat = 22
+                let flipInside = sel.minY < (chipH + 12)
+                let chipY = flipInside ? (sel.minY + 8 + chipH / 2) : (sel.minY - 8 - chipH / 2)
+                let chipW: CGFloat = draggingSel ? 132 : 82
+                Text(chipLabel)
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.92))
+                    .lineLimit(1)
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(.ultraThinMaterial))
-                    .shadow(color: .black.opacity(0.22), radius: 8, y: 2)
-                    .position(x: max(48, min(screenSize.width - 48, sel.minX + 42)), y: chipY)
+                    .frame(height: chipH)
+                    .background(
+                        Capsule()
+                            .fill(.ultraThinMaterial)
+                            .overlay(Capsule().fill(Color.black.opacity(0.32)))
+                    )
+                    .shadow(color: .black.opacity(0.28), radius: 8, y: 2)
+                    .position(x: max(chipW / 2 + 6, min(screenSize.width - chipW / 2 - 6, sel.minX + chipW / 2)), y: chipY)
                     .allowsHitTesting(false)
             }
 
@@ -273,19 +292,18 @@ struct ScreenshotOverlayView: View {
     @ViewBuilder
     private func floatingControls(for sel: CGRect) -> some View {
         let dockHeight: CGFloat = 42
-        let styleHeight: CGFloat = 38
         let showStyle = store.activeTool != .select || store.selectedAnnotation != nil
         let spaceBelow = screenSize.height - sel.maxY
-        let placeBelow = spaceBelow >= (dockHeight + (showStyle ? styleHeight + 16 : 16))
+        let placeBelow = spaceBelow >= 56
         let dockY = placeBelow
-            ? min(screenSize.height - 28, sel.maxY + 28)
-            : max(28, sel.minY - 28)
+            ? min(screenSize.height - dockHeight / 2 - 8, sel.maxY + 12 + dockHeight / 2)
+            : max(dockHeight / 2 + 8, sel.minY - 12 - dockHeight / 2)
         let styleY = placeBelow
-            ? min(screenSize.height - 28, dockY + 46)
-            : max(28, dockY - 46)
-        let centerX = max(240, min(screenSize.width - 240, sel.midX))
+            ? min(screenSize.height - 26, dockY + dockHeight / 2 + 26)
+            : max(26, dockY - dockHeight / 2 - 26)
+        let centerX = max(250, min(screenSize.width - 250, sel.midX))
 
-        // Tool Dock capsule
+        // Tool Dock: 12pt below selection (flips above if <56pt), dark adaptive blur, 8pt group gaps
         HStack(spacing: 8) {
             ForEach(Array(dockTools.enumerated()), id: \.offset) { _, group in
                 HStack(spacing: 2) {
@@ -298,42 +316,49 @@ struct ScreenshotOverlayView: View {
                 Button { store.undo() } label: {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(store.canUndo ? 0.85 : 0.35))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
                 .disabled(!store.canUndo)
-                .opacity(store.canUndo ? 0.9 : 0.35)
                 .help("Undo (⌘Z)")
 
                 Button { store.redo() } label: {
                     Image(systemName: "arrow.uturn.forward")
                         .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(store.canRedo ? 0.85 : 0.35))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
                 .disabled(!store.canRedo)
-                .opacity(store.canRedo ? 0.9 : 0.35)
                 .help("Redo (⇧⌘Z)")
             }
         }
         .padding(.horizontal, 10)
         .frame(height: dockHeight)
-        .background(Capsule().fill(.ultraThinMaterial))
-        .shadow(color: .black.opacity(0.26), radius: 14, y: 4)
+        .background(
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule().fill(Color.black.opacity(0.32)))
+        )
+        .shadow(color: .black.opacity(0.30), radius: 14, y: 4)
         .position(x: centerX, y: dockY)
 
-        // Contextual Style Capsule (never overlaps selection)
         if showStyle {
             styleCapsule
                 .position(x: centerX, y: styleY)
         }
 
-        // Action Rail on selection's right (flips left if no room)
-        let railOnRight = (screenSize.width - sel.maxX) >= 92
+        // Action Rail: 12pt offset from selection edge; slides along edge if handle would overlap
+        let railW: CGFloat = 48
+        let railH: CGFloat = 224
+        let railOnRight = (screenSize.width - sel.maxX) >= (12 + railW + 8)
         let railX = railOnRight
-            ? min(screenSize.width - 44, sel.maxX + 44)
-            : max(44, sel.minX - 44)
-        let railY = max(120, min(screenSize.height - 120, sel.midY))
+            ? min(screenSize.width - railW / 2 - 8, sel.maxX + 12 + railW / 2)
+            : max(railW / 2 + 8, sel.minX - 12 - railW / 2)
+        // Slide along edge so top/bottom handles don't collide with rail ends
+        let preferredRailY = sel.height < railH ? (sel.minY + railH / 2) : sel.midY
+        let railY = max(railH / 2 + 12, min(screenSize.height - railH / 2 - 12, preferredRailY))
 
         VStack(spacing: 6) {
             railButton(icon: "pin", help: "Pin Floating Image") {
@@ -343,20 +368,25 @@ struct ScreenshotOverlayView: View {
                 copyAndClose(sel: sel)
             }
             Button { saveCropped(sel: sel) } label: {
-                Text("Save")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .lineLimit(1)
+                Image(systemName: "arrow.down.to.line")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 54, height: 30)
-                    .background(Capsule().fill(Color.accentColor))
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.accentColor))
             }
             .buttonStyle(.plain)
             .help("Save (⌘S)")
+            .accessibilityLabel("Save")
 
             railButton(icon: "xmark", help: "Close (Esc)") { onDismiss() }
 
             Menu {
                 Button("Share…") { shareCropped(sel: sel) }
+                Button("Open with Editor") {
+                    if let img = renderCroppedComposite(for: sel) { onOpenInEditor(img) }
+                }
+                Button("Beautify Settings") { showToolSettingsSheet = true }
+                Divider()
                 Button("Smart Redact (OCR)") { runSmartRedact(in: sel) }
                 if let last = ScreenshotOverlayController.shared.lastSelectionRect {
                     Button("Repeat Last Region") { selectionRect = last }
@@ -364,23 +394,24 @@ struct ScreenshotOverlayView: View {
                 Divider()
                 Button("Capture Delay 3s") { onRecaptureWithDelay(3) }
                 Button("Capture Delay 5s") { onRecaptureWithDelay(5) }
-                Divider()
-                Button("Open in Editor") {
-                    if let img = renderCroppedComposite(for: sel) { onOpenInEditor(img) }
-                }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 13, weight: .medium))
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(.ultraThinMaterial))
+                    .foregroundStyle(Color.white.opacity(0.85))
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.white.opacity(0.10)))
             }
             .menuStyle(.borderlessButton)
-            .frame(width: 34, height: 34)
+            .frame(width: 36, height: 36)
             .help("More Actions")
         }
         .padding(6)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.ultraThinMaterial))
-        .shadow(color: .black.opacity(0.24), radius: 12, y: 4)
+        .background(
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule().fill(Color.black.opacity(0.32)))
+        )
+        .shadow(color: .black.opacity(0.30), radius: 14, y: 4)
         .position(x: railX, y: railY)
     }
 
@@ -394,11 +425,11 @@ struct ScreenshotOverlayView: View {
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 30, height: 28)
                 .background(
-                    Capsule().fill(
-                        isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
+                        isSelected ? Color.accentColor : (isHovered ? Color.white.opacity(0.12) : Color.clear)
                     )
                 )
-                .foregroundStyle(isSelected ? .white : .primary)
+                .foregroundStyle(isSelected ? .white : Color.white.opacity(0.85))
         }
         .buttonStyle(.plain)
         .onHover { over in hoveredTool = over ? tool : (hoveredTool == tool ? nil : hoveredTool) }
@@ -409,9 +440,10 @@ struct ScreenshotOverlayView: View {
     private func railButton(icon: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(Color.primary.opacity(0.08)))
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.85))
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Color.white.opacity(0.10)))
         }
         .buttonStyle(.plain)
         .help(help)
@@ -716,10 +748,10 @@ struct ScreenshotOverlayView: View {
 
         guard let sel = selectionRect else { return }
 
-        // 2. Selection resize handles
+        // 2. Selection resize handles (24pt hit area = 12pt radius)
         for h in selectionHandles {
             let hp = selectionHandlePoint(h, in: sel)
-            if hypot(pt.x - hp.x, pt.y - hp.y) <= 10 {
+            if hypot(pt.x - hp.x, pt.y - hp.y) <= 12 {
                 dragMode = .resizingSelection(handle: h, orig: sel)
                 return
             }
