@@ -390,23 +390,8 @@ struct KeyboardTabView: View {
                 }
                 .padding(.vertical, 2)
                 .opacity(isConnected ? 1.0 : 0.50)
-
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Host OS Layout")
-                            .font(.system(size: 15))
-                        Text("Matches modifier key mapping to your operating system")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    hostOSSegmentedControl
-                        .frame(width: 220)
-                }
-                .padding(.vertical, 2)
-                .opacity(isConnected ? 1.0 : 0.50)
             } header: {
-                Text("FUNCTION KEYS & LAYOUT")
+                Text("FUNCTION KEYS")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
@@ -502,44 +487,6 @@ struct KeyboardTabView: View {
             .menuIndicator(.hidden)
         }
         .onHover { hoveredMenu = $0 }
-    }
-
-    private var hostOSSegmentedControl: some View {
-        HStack(spacing: 3) {
-            ForEach([(0, "macOS", "apple.logo"), (1, "Windows / Linux", "desktopcomputer")], id: \.0) { tag, label, icon in
-                let selected = store.config.osLayout == tag
-                Button {
-                    withAnimation(.easeInOut(duration: 0.14)) {
-                        store.config.osLayout = tag
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: icon)
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(label)
-                            .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(selected ? .white : .primary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(selected ? Color.accentColor : Color.clear)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.primary.opacity(0.16), lineWidth: 0.8)
-        )
     }
 
     private func disableKeyChip(_ label: String, mask: Int) -> some View {
