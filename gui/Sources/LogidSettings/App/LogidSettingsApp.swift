@@ -4,15 +4,32 @@ import SwiftUI
 @main
 struct LogidSettingsApp: App {
     @AppStorage("appTheme") private var appThemeRaw: String = AppTheme.system.rawValue
+    private let screenshotImage: NSImage?
 
     private var appTheme: AppTheme {
         AppTheme(rawValue: appThemeRaw) ?? .system
     }
 
     init() {
-        if CommandLine.arguments.contains("--self-test") {
+        let args = CommandLine.arguments
+        if args.contains("--self-test") {
             let ok = MouseDiagramGeometry.runSelfTest() && ThumbPadGeometry.runSelfTest()
             exit(ok ? 0 : 1)
+        }
+        if let idx = args.firstIndex(of: "--screenshot") {
+            let nextIdx = idx + 1
+            let img: NSImage?
+            if nextIdx < args.count && !args[nextIdx].hasPrefix("-") {
+                img = NSImage(contentsOfFile: args[nextIdx])
+            } else {
+                img = ScreenshotCapture.captureArea()
+            }
+            guard let captured = img else {
+                exit(0)
+            }
+            self.screenshotImage = captured
+        } else {
+            self.screenshotImage = nil
         }
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.applicationIconImage = Self.makeNativeMouseIcon()
@@ -48,12 +65,16 @@ struct LogidSettingsApp: App {
     }
 
     var body: some Scene {
-        Window("Logid-C Settings", id: "settings") {
-            PreferencesRootView()
+        Window(screenshotImage != nil ? "Logid-C Screenshot" : "Logid-C Settings", id: "main") {
+            if let img = screenshotImage {
+                ScreenshotEditorView(baseImage: img)
+            } else {
+                PreferencesRootView()
+            }
         }
         .windowStyle(.automatic)
-        .windowToolbarStyle(.unified(showsTitle: false))
-        .windowResizability(.contentSize)
+        .windowToolbarStyle(.unified(showsTitle: screenshotImage != nil))
+        .windowResizability(screenshotImage != nil ? .automatic : .contentSize)
     }
 }
 

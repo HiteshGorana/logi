@@ -1,0 +1,1780 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum CaptureMode: String, CaseIterable, Identifiable {
+    case region
+    case window
+    case fullScreen
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .region: return "Region"
+        case .window: return "Window"
+        case .fullScreen: return "Full Screen"
+        }
+    }
+}
+
+enum ScreenshotCapture {
+    static func capture(mode: CaptureMode = .region) -> NSImage? {
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("logid-shot-\(UUID().uuidString).png")
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        switch mode {
+        case .region:     proc.arguments = ["-i", "-x", tmp.path]
+        case .window:     proc.arguments = ["-i", "-W", "-x", tmp.path]
+        case .fullScreen: proc.arguments = ["-x", tmp.path]
+        }
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+        } catch {
+            return nil
+        }
+        guard proc.terminationStatus == 0,
+              FileManager.default.fileExists(atPath: tmp.path),
+              let img = NSImage(contentsOf: tmp) else {
+            try? FileManager.default.removeItem(at: tmp)
+            return nil
+        }
+        RecentCapturesStore.shared.record(tmp)
+        return img
+    }
+
+    static func captureArea() -> NSImage? {
+        capture(mode: .region)
+    }
+}
+
+final class RecentCapturesStore: ObservableObject {
+    static let shared = RecentCapturesStore()
+    @Published var urls: [URL] = []
+
+    func record(_ url: URL) {
+        DispatchQueue.main.async {
+            self.urls.removeAll(where: { $0 == url })
+            self.urls.insert(url, at: 0)
+            if self.urls.count > 8 { self.urls.removeLast() }
+        }
+    }
+}
+
+struct ScreenshotEditorView: View {
+    @State var baseImage: NSImage
+    @StateObject private var store = AnnotationStore()
+    @ObservedObject private var recents = RecentCapturesStore.shared
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var statusMessage: String? = nil
+    @State private var editingTextID: UUID? = nil
+    @State private var editingTextDraft: String = ""
+    @State private var keyMonitor: Any? = nil
+
+    // Width field focus (never auto-focuses)
+    @FocusState private var widthFieldFocused: Bool
+    @State private var widthFieldText: String = "4"
+
+    // Zoom, Pan, Cursor, Crop, OCR
+    @State private var zoomFactor: CGFloat? = nil // nil = Fit
+    @State private var lastFitScale: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var isSpacePressed: Bool = false
+    @State private var cursorImgPoint: CGPoint? = nil
+    @State private var cropRect: CGRect? = nil
+    @State private var cropAspect: CropAspect = .free
+    @State private var ocrRect: CGRect? = nil
+
+    // Popovers & Alerts
+    @State private var showLayersPopover: Bool = false
+    @State private var showBeautifyPopover: Bool = false
+    @State private var showExportPopover: Bool = false
+    @State private var showDiscardConfirm: Bool = false
+    @State private var pendingActionAfterDiscard: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topToolbar
+            Divider()
+            contextualStyleBar
+            Divider()
+            canvasArea
+            Divider()
+            statusFooter
+        }
+        .frame(minWidth: 940, minHeight: 600)
+        .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.20))
+        .navigationTitle(store.isDirty ? "• Logid-C Screenshot" : "Logid-C Screenshot")
+        .overlay(alignment: .bottom) {
+            if let msg = statusMessage {
+                Text(msg)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Color.black.opacity(0.84)))
+                    .padding(.bottom, 34)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { editingTextID != nil },
+            set: { if !$0 { commitTextEdit() } }
+        )) {
+            textEditSheet
+        }
+        .alert("Discard unsaved edits?", isPresented: $showDiscardConfirm) {
+            Button("Discard", role: .destructive) {
+                pendingActionAfterDiscard?()
+                pendingActionAfterDiscard = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingActionAfterDiscard = nil
+            }
+        } message: {
+            Text("Your current annotations haven't been saved yet.")
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
+            handleDrop(providers: providers)
+        }
+        .onChange(of: store.strokeWidth) { newVal in
+            if !widthFieldFocused {
+                widthFieldText = "\(Int(newVal.rounded()))"
+            }
+        }
+        .onAppear {
+            widthFieldFocused = false
+            widthFieldText = "\(Int(store.strokeWidth.rounded()))"
+            installKeyMonitor()
+        }
+        .onDisappear { removeKeyMonitor() }
+    }
+
+    // MARK: - Top Toolbar (dividers between tool groups; undo/redo next to tools; Save only filled button)
+
+    private var topToolbar: some View {
+        HStack(spacing: 8) {
+            // Tool groups with dividers
+            HStack(spacing: 2) {
+                ForEach(Array(AnnotationTool.toolGroups.enumerated()), id: \.offset) { gIdx, group in
+                    if gIdx > 0 {
+                        Divider()
+                            .frame(height: 16)
+                            .padding(.horizontal, 3)
+                    }
+                    ForEach(group) { tool in
+                        let isSelected = store.activeTool == tool
+                        Button {
+                            store.activeTool = tool
+                            if tool != .crop { cropRect = nil }
+                            if tool != .ocrCopy { ocrRect = nil }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: tool.systemImage)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                if isSelected {
+                                    Text(tool.label)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                            }
+                            .frame(minWidth: isSelected ? 64 : 28, maxHeight: 26)
+                            .padding(.horizontal, isSelected ? 8 : 0)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isSelected ? Color.accentColor : Color.clear)
+                            )
+                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("\(tool.label) (\(tool.shortcutKey))")
+                        .accessibilityLabel("\(tool.label) tool, shortcut \(tool.shortcutKey)")
+                    }
+                }
+            }
+            .padding(3)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(DS.cardFill(for: scheme))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(DS.cardBorder(for: scheme), lineWidth: 1)
+                    )
+            )
+
+            // Undo / Redo directly next to tools
+            HStack(spacing: 2) {
+                Button { store.undo() } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .frame(width: 26, height: 24)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!store.canUndo)
+                .help("Undo (⌘Z)")
+                .accessibilityLabel("Undo")
+
+                Button { store.redo() } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .frame(width: 26, height: 24)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!store.canRedo)
+                .help("Redo (⇧⌘Z)")
+                .accessibilityLabel("Redo")
+            }
+
+            Divider().frame(height: 18)
+
+            // Smart Redact, Beautify, Layers, Recents
+            HStack(spacing: 4) {
+                Button { runSmartRedact() } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 12.5))
+                        .frame(width: 26, height: 24)
+                }
+                .buttonStyle(.borderless)
+                .help("Smart Redact (OCR emails, paths, tokens, IPs)")
+                .accessibilityLabel("Smart Redact")
+
+                Button { showBeautifyPopover.toggle() } label: {
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(store.beautify.isEnabled ? Color.accentColor : Color.primary)
+                        .frame(width: 26, height: 24)
+                }
+                .buttonStyle(.borderless)
+                .help("Beautify Export")
+                .accessibilityLabel("Beautify Export")
+                .popover(isPresented: $showBeautifyPopover, arrowEdge: .bottom) {
+                    beautifyPopover
+                }
+
+                Button { showLayersPopover.toggle() } label: {
+                    Image(systemName: "square.3.layers.3d")
+                        .font(.system(size: 12.5))
+                        .frame(width: 26, height: 24)
+                }
+                .buttonStyle(.borderless)
+                .help("Layers (\(store.annotations.count))")
+                .accessibilityLabel("Layers")
+                .popover(isPresented: $showLayersPopover, arrowEdge: .bottom) {
+                    layersPopover
+                }
+
+                if !recents.urls.isEmpty {
+                    Menu {
+                        ForEach(recents.urls, id: \.self) { url in
+                            Button(url.lastPathComponent) {
+                                if let img = NSImage(contentsOf: url) {
+                                    replaceImageWithConfirm(img)
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 12))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .frame(width: 24)
+                    .help("Recent Captures")
+                    .accessibilityLabel("Recent Captures")
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            // Capture ▾, Copy, Share, Save (only filled button) + Export popover
+            HStack(spacing: 6) {
+                Menu {
+                    Button("Capture Region (⌘⇧X)") { requestRecapture(mode: .region, delay: 0) }
+                    Button("Capture Window") { requestRecapture(mode: .window, delay: 0) }
+                    Button("Capture Full Screen") { requestRecapture(mode: .fullScreen, delay: 0) }
+                    Divider()
+                    Button("Region — 3s Delay") { requestRecapture(mode: .region, delay: 3) }
+                    Button("Region — 5s Delay") { requestRecapture(mode: .region, delay: 5) }
+                    Button("Window — 3s Delay") { requestRecapture(mode: .window, delay: 3) }
+                } label: {
+                    Label("Capture", systemImage: "camera.viewfinder")
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                } primaryAction: {
+                    requestRecapture(mode: .region, delay: 0)
+                }
+                .menuStyle(.borderedButton)
+                .fixedSize()
+                .help("Capture (⌘⇧X)")
+
+                Button { copyComposite() } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .help("Copy to Clipboard (⌘C)")
+
+                Button { shareComposite() } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(.bordered)
+                .help("Share")
+                .accessibilityLabel("Share Screenshot")
+
+                HStack(spacing: 0) {
+                    Button { saveComposite() } label: {
+                        Label("Save", systemImage: "square.and.arrow.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .help("Save (⌘S)")
+
+                    Button { showExportPopover.toggle() } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .frame(width: 20, height: 22)
+                    }
+                    .buttonStyle(.bordered)
+                    .help("Export Options")
+                    .accessibilityLabel("Export Options")
+                    .popover(isPresented: $showExportPopover, arrowEdge: .bottom) {
+                        exportPopover
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 44)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    // MARK: - Contextual Style Bar
+
+    private enum StyleContext {
+        case arrowLine(isArrow: Bool)
+        case shape
+        case penHighlight(isHighlight: Bool)
+        case text
+        case step
+        case blur
+        case crop
+        case ocr
+        case spotlight
+    }
+
+    private var currentStyleContext: StyleContext {
+        if let sel = store.selectedAnnotation {
+            switch sel.kind {
+            case .arrow: return .arrowLine(isArrow: true)
+            case .line: return .arrowLine(isArrow: false)
+            case .rectangle, .ellipse: return .shape
+            case .freehand: return .penHighlight(isHighlight: false)
+            case .highlighter: return .penHighlight(isHighlight: true)
+            case .text: return .text
+            case .step: return .step
+            case .blur: return .blur
+            case .spotlight: return .spotlight
+            }
+        }
+        switch store.activeTool {
+        case .arrow: return .arrowLine(isArrow: true)
+        case .line: return .arrowLine(isArrow: false)
+        case .rectangle, .ellipse: return .shape
+        case .freehand: return .penHighlight(isHighlight: false)
+        case .highlighter: return .penHighlight(isHighlight: true)
+        case .text: return .text
+        case .step: return .step
+        case .blur: return .blur
+        case .crop: return .crop
+        case .ocrCopy: return .ocr
+        case .spotlight: return .spotlight
+        case .select: return .shape
+        }
+    }
+
+    private var contextualStyleBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                switch currentStyleContext {
+                case .arrowLine(let isArrow):
+                    colorSwatchesRow(label: "Color", selectedColor: store.strokeColor,
+                                     onSelect: { store.setStrokeColor($0) },
+                                     onPick: { store.setStrokeColor($0, recordUndo: false) })
+                    Divider().frame(height: 18)
+                    widthSliderControl
+                    Divider().frame(height: 18)
+                    strokeStylePreviewPicker
+                    if isArrow {
+                        Divider().frame(height: 18)
+                        Picker("", selection: Binding(
+                            get: { store.arrowHeadStyle },
+                            set: { store.setArrowHeadStyle($0) }
+                        )) {
+                            ForEach(ArrowHeadStyle.allCases) { h in
+                                Text(h.label).tag(h)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 150)
+                    }
+
+                case .shape:
+                    colorSwatchesRow(label: "Stroke", selectedColor: store.strokeColor,
+                                     onSelect: { store.setStrokeColor($0) },
+                                     onPick: { store.setStrokeColor($0, recordUndo: false) })
+                    Divider().frame(height: 18)
+                    widthSliderControl
+                    Divider().frame(height: 18)
+                    strokeStylePreviewPicker
+                    Divider().frame(height: 18)
+                    fillControl
+                    Divider().frame(height: 18)
+                    HStack(spacing: 5) {
+                        Text("Radius")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                        Slider(value: Binding(
+                            get: { store.cornerRadius },
+                            set: { store.setCornerRadius($0, recordUndo: false) }
+                        ), in: 0...32, onEditingChanged: { editing in
+                            if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
+                        })
+                        .tint(.accentColor)
+                        .frame(width: 72)
+                        Text("\(Int(store.cornerRadius.rounded()))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                            .frame(width: 22, alignment: .trailing)
+                    }
+
+                case .penHighlight(let isHighlight):
+                    colorSwatchesRow(label: "Color", selectedColor: store.strokeColor,
+                                     onSelect: { store.setStrokeColor($0) },
+                                     onPick: { store.setStrokeColor($0, recordUndo: false) })
+                    Divider().frame(height: 18)
+                    widthSliderControl
+                    Divider().frame(height: 18)
+                    let op = isHighlight ? store.highlightOpacity : store.penOpacity
+                    HStack(spacing: 6) {
+                        Text("Opacity")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                        Slider(value: Binding(
+                            get: { op },
+                            set: {
+                                if isHighlight { store.setHighlightOpacity($0, recordUndo: false) }
+                                else { store.setPenOpacity($0, recordUndo: false) }
+                            }
+                        ), in: 0.15...1.0, onEditingChanged: { editing in
+                            if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
+                        })
+                        .tint(.accentColor)
+                        .frame(width: 96)
+                        Text("\(Int((op * 100).rounded()))%")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                            .frame(width: 34, alignment: .trailing)
+                    }
+
+                case .text:
+                    colorSwatchesRow(label: "Color", selectedColor: store.strokeColor,
+                                     onSelect: { store.setStrokeColor($0) },
+                                     onPick: { store.setStrokeColor($0, recordUndo: false) })
+                    Divider().frame(height: 18)
+                    Picker("", selection: Binding(
+                        get: { store.fontStyle },
+                        set: { store.setFontStyle($0) }
+                    )) {
+                        ForEach(AnnotationFontStyle.allCases) { f in Text(f.label).tag(f) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 156)
+
+                    HStack(spacing: 2) {
+                        Button { store.setBold(!store.isBold) } label: {
+                            Text("B").font(.system(size: 12, weight: .bold))
+                                .frame(width: 24, height: 22)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(store.isBold ? Color.accentColor : Color.clear))
+                                .foregroundStyle(store.isBold ? .white : .primary)
+                        }.buttonStyle(.plain).help("Bold")
+
+                        Button { store.setItalic(!store.isItalic) } label: {
+                            Text("I").font(.system(size: 12, weight: .medium)).italic()
+                                .frame(width: 24, height: 22)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(store.isItalic ? Color.accentColor : Color.clear))
+                                .foregroundStyle(store.isItalic ? .white : .primary)
+                        }.buttonStyle(.plain).help("Italic")
+                    }
+
+                    HStack(spacing: 5) {
+                        Slider(value: Binding(
+                            get: { store.fontSize },
+                            set: { store.setFontSize($0, recordUndo: false) }
+                        ), in: 12...72, onEditingChanged: { editing in
+                            if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
+                        })
+                        .tint(.accentColor)
+                        .frame(width: 78)
+                        Text("\(Int(store.fontSize.rounded()))pt")
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(width: 32, alignment: .trailing)
+                    }
+
+                    Divider().frame(height: 18)
+                    HStack(spacing: 2) {
+                        ForEach(TextAlignKind.allCases) { al in
+                            Button { store.setTextAlignment(al) } label: {
+                                Image(systemName: al.systemImage)
+                                    .font(.system(size: 11))
+                                    .frame(width: 24, height: 22)
+                                    .background(RoundedRectangle(cornerRadius: 5).fill(store.textAlignment == al ? Color.accentColor : Color.clear))
+                                    .foregroundStyle(store.textAlignment == al ? .white : .primary)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+
+                    Divider().frame(height: 18)
+                    Toggle("Chip", isOn: Binding(
+                        get: { store.hasFill },
+                        set: { store.setHasFill($0) }
+                    ))
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11.5, weight: .medium))
+
+                case .step:
+                    colorSwatchesRow(label: "Color", selectedColor: store.strokeColor,
+                                     onSelect: { store.setStrokeColor($0) },
+                                     onPick: { store.setStrokeColor($0, recordUndo: false) })
+                    Divider().frame(height: 18)
+                    HStack(spacing: 5) {
+                        Text("Size")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                        Slider(value: $store.stepSize, in: 22...56)
+                            .tint(.accentColor)
+                            .frame(width: 80)
+                        Text("\(Int(store.stepSize.rounded()))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(width: 22, alignment: .trailing)
+                    }
+                    Divider().frame(height: 18)
+                    Stepper("Next: \(store.nextStepCounter)", value: $store.nextStepCounter, in: 1...99)
+                        .font(.system(size: 11.5, design: .monospaced))
+                    Button("Reset") { store.resetStepCounter() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                case .blur:
+                    Picker("", selection: Binding(
+                        get: { store.blurMode },
+                        set: { store.setBlurMode($0) }
+                    )) {
+                        ForEach(BlurMode.allCases) { m in Text(m.label).tag(m) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
+
+                    if store.blurMode != .solid {
+                        Divider().frame(height: 18)
+                        HStack(spacing: 6) {
+                            Text("Strength")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(DS.secondaryText(for: scheme))
+                            Slider(value: Binding(
+                                get: { store.blurScale },
+                                set: { store.setBlurScale($0, recordUndo: false) }
+                            ), in: 4...28, onEditingChanged: { editing in
+                                if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
+                            })
+                            .tint(.accentColor)
+                            .frame(width: 110)
+                            Text("\(Int(store.blurScale.rounded())) px")
+                                .font(.system(size: 11, design: .monospaced))
+                                .frame(width: 38, alignment: .trailing)
+                        }
+                    }
+
+                case .crop:
+                    Picker("", selection: $cropAspect) {
+                        ForEach(CropAspect.allCases) { a in Text(a.label).tag(a) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
+
+                    if let r = cropRect, r.width > 4, r.height > 4 {
+                        Divider().frame(height: 18)
+                        Text("\(Int(r.width.rounded())) × \(Int(r.height.rounded())) px")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                        Button("Apply Crop") { applyCrop(r) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        Button("Reset") { cropRect = nil }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                    } else {
+                        Text("Drag on image to select crop region")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                    }
+
+                case .ocr:
+                    Text("Drag over any region to copy text via OCR")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                    Button("Copy All Text") {
+                        copyOCRText(region: nil)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                case .spotlight:
+                    Text("Drag to highlight a focus area and dim surroundings")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                }
+
+                // Selected annotation quick actions
+                if let sel = store.selectedAnnotation {
+                    Divider().frame(height: 18)
+                    HStack(spacing: 4) {
+                        Button { store.bringToFront() } label: {
+                            Image(systemName: "square.3.layers.3d.top.filled")
+                        }.buttonStyle(.borderless).help("Bring to Front (⌘])")
+
+                        Button { store.sendToBack() } label: {
+                            Image(systemName: "square.3.layers.3d.bottom.filled")
+                        }.buttonStyle(.borderless).help("Send to Back (⌘[)")
+                    }
+
+                    let deg = Int((sel.rotation * 180 / .pi).rounded())
+                    if deg != 0 {
+                        Button { store.setRotation(0) } label: {
+                            Label("\(deg)°", systemImage: "rotate.left")
+                                .font(.system(size: 11, design: .monospaced))
+                        }.buttonStyle(.bordered).controlSize(.small).help("Reset rotation")
+                    }
+
+                    if sel.kind == .text {
+                        Button("Edit Text") { beginTextEdit(sel) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+
+                    Button(role: .destructive) { store.deleteSelected() } label: {
+                        Image(systemName: "trash")
+                    }.buttonStyle(.bordered).controlSize(.small).help("Delete (⌫)")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(scheme == .dark ? 0.45 : 0.9))
+    }
+
+    // Equal round swatches + recent colors + eyedropper + round picker swatch
+    private func colorSwatchesRow(
+        label: String,
+        selectedColor: AnnotationColor,
+        onSelect: @escaping (AnnotationColor) -> Void,
+        onPick: @escaping (AnnotationColor) -> Void
+    ) -> some View {
+        HStack(spacing: 5) {
+            Text(label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(DS.secondaryText(for: scheme))
+
+            ForEach(Array(AnnotationColor.presets.enumerated()), id: \.offset) { _, swatch in
+                colorDot(swatch, selected: selectedColor.matchesRGB(swatch)) { onSelect(swatch) }
+            }
+
+            if !store.recentColors.isEmpty {
+                Divider().frame(height: 12)
+                ForEach(Array(store.recentColors.prefix(3).enumerated()), id: \.offset) { _, swatch in
+                    colorDot(swatch, selected: selectedColor.matchesRGB(swatch)) { onSelect(swatch) }
+                }
+            }
+
+            // Eyedropper
+            Button {
+                let sampler = NSColorSampler()
+                sampler.show { picked in
+                    if let c = picked {
+                        onSelect(AnnotationColor(nsColor: c))
+                    }
+                }
+            } label: {
+                Image(systemName: "eyedropper")
+                    .font(.system(size: 11))
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.borderless)
+            .help("Eyedropper")
+
+            // Round custom color picker swatch
+            ZStack {
+                Circle()
+                    .fill(AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .red], center: .center))
+                    .frame(width: 16, height: 16)
+                    .overlay(Circle().stroke(Color.primary.opacity(0.22), lineWidth: 1))
+                ColorPicker("", selection: Binding(
+                    get: { selectedColor.swiftUIColor },
+                    set: { onPick(AnnotationColor(color: $0)) }
+                ), supportsOpacity: true)
+                .labelsHidden()
+                .frame(width: 16, height: 16)
+                .opacity(0.02)
+            }
+            .frame(width: 18, height: 18)
+            .help("Custom Color")
+        }
+    }
+
+    private func colorDot(_ color: AnnotationColor, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Circle()
+                .fill(color.swiftUIColor)
+                .frame(width: 16, height: 16)
+                .overlay(
+                    Circle()
+                        .stroke(selected ? Color.accentColor : Color.primary.opacity(0.22), lineWidth: selected ? 2.2 : 1)
+                        .padding(selected ? -2 : 0)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // Width slider: fixed ~140pt track, blue fill, 1-24, inline "N px" field (never auto-focuses, commits on Return)
+    private var widthSliderControl: some View {
+        HStack(spacing: 6) {
+            Text("Width")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(DS.secondaryText(for: scheme))
+            Slider(
+                value: Binding(
+                    get: { store.strokeWidth },
+                    set: { store.setStrokeWidth($0, recordUndo: false) }
+                ),
+                in: 1...24,
+                onEditingChanged: { editing in
+                    if editing { store.beginInteractiveEdit() }
+                    else { store.commitInteractiveEdit() }
+                }
+            )
+            .tint(.accentColor)
+            .frame(width: 140)
+
+            HStack(spacing: 2) {
+                TextField("", text: $widthFieldText)
+                    .focused($widthFieldFocused)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, design: .monospaced))
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 22)
+                    .onSubmit {
+                        if let v = Double(widthFieldText) {
+                            store.setStrokeWidth(CGFloat(v))
+                        }
+                        widthFieldText = "\(Int(store.strokeWidth.rounded()))"
+                        widthFieldFocused = false
+                    }
+                Text("px")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(DS.secondaryText(for: scheme))
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(DS.cardFill(for: scheme))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(widthFieldFocused ? Color.accentColor : DS.cardBorder(for: scheme), lineWidth: 1)
+                    )
+            )
+        }
+    }
+
+    private var strokeStylePreviewPicker: some View {
+        HStack(spacing: 2) {
+            ForEach(StrokeStyleKind.allCases) { style in
+                let isSelected = store.strokeStyle == style
+                Button { store.setStrokeStyle(style) } label: {
+                    Canvas { ctx, size in
+                        var p = Path()
+                        p.move(to: CGPoint(x: 4, y: size.height / 2))
+                        p.addLine(to: CGPoint(x: size.width - 4, y: size.height / 2))
+                        let dash: [CGFloat]
+                        switch style {
+                        case .solid: dash = []
+                        case .dashed: dash = [6, 4]
+                        case .dotted: dash = [1.5, 3.5]
+                        }
+                        ctx.stroke(p, with: .color(isSelected ? .white : .primary),
+                                   style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: dash))
+                    }
+                    .frame(width: 34, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(isSelected ? Color.accentColor : Color.clear))
+                }
+                .buttonStyle(.plain)
+                .help(style.label)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(DS.cardFill(for: scheme))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(DS.cardBorder(for: scheme), lineWidth: 1))
+        )
+    }
+
+    private var fillControl: some View {
+        HStack(spacing: 5) {
+            Toggle("Fill", isOn: Binding(
+                get: { store.hasFill },
+                set: { store.setHasFill($0) }
+            ))
+            .toggleStyle(.checkbox)
+            .font(.system(size: 11.5, weight: .medium))
+
+            if store.hasFill {
+                ForEach(Array(AnnotationColor.presets.prefix(5).enumerated()), id: \.offset) { _, swatch in
+                    colorDot(swatch, selected: store.fillColor.matchesRGB(swatch)) {
+                        store.setFillColor(swatch.withAlpha(0.24))
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Canvas Area (dark neutral backdrop, 24pt padding, soft shadow, fit-to-window, pinch zoom, space-pan)
+
+    private var canvasArea: some View {
+        GeometryReader { geo in
+            let imgSize = baseImage.size
+            let availW = max(geo.size.width - 48, 100) // 24pt padding each side
+            let availH = max(geo.size.height - 48, 100)
+            let fitScale = min(1.0, min(availW / max(imgSize.width, 1), availH / max(imgSize.height, 1)))
+            let effectiveScale = zoomFactor ?? fitScale
+            let displaySize = CGSize(width: imgSize.width * effectiveScale, height: imgSize.height * effectiveScale)
+
+            ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                ZStack {
+                    ScreenshotCanvasView(
+                        baseImage: baseImage,
+                        store: store,
+                        scale: effectiveScale,
+                        isSpacePanning: isSpacePressed,
+                        panOffset: $panOffset,
+                        cropRect: $cropRect,
+                        cropAspect: cropAspect,
+                        ocrRect: $ocrRect,
+                        cursorImgPoint: $cursorImgPoint,
+                        onEditText: { ann in beginTextEdit(ann) },
+                        onOCRComplete: { rect in copyOCRText(region: rect) }
+                    )
+                    .frame(width: displaySize.width, height: displaySize.height)
+                    .offset(panOffset)
+                    .shadow(color: Color.black.opacity(0.45), radius: 18, y: 8)
+                    .onDrag {
+                        if let data = AnnotationRenderer.encodeData(baseImage: baseImage, annotations: store.annotations, beautify: store.beautify) {
+                            let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("LogidScreenshot.png")
+                            try? data.write(to: tmp)
+                            return NSItemProvider(contentsOf: tmp) ?? NSItemProvider()
+                        }
+                        return NSItemProvider()
+                    }
+                }
+                .padding(24)
+                .frame(
+                    minWidth: max(geo.size.width, displaySize.width + 48),
+                    minHeight: max(geo.size.height, displaySize.height + 48)
+                )
+            }
+            .gesture(
+                MagnificationGesture().onChanged { val in
+                    let base = zoomFactor ?? fitScale
+                    zoomFactor = max(0.25, min(4.0, base * val))
+                }
+            )
+            .onAppear { lastFitScale = fitScale }
+            .onChange(of: fitScale) { lastFitScale = $0 }
+        }
+    }
+
+    // MARK: - Status Footer (dimensions, cursor x,y, selection size, Fit · NN% zoom menu)
+
+    private var statusFooter: some View {
+        HStack(spacing: 14) {
+            let pxW = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width ?? Int(baseImage.size.width)
+            let pxH = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil)?.height ?? Int(baseImage.size.height)
+            Text("\(pxW) × \(pxH) px")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(DS.secondaryText(for: scheme))
+
+            if let pt = cursorImgPoint {
+                Text("x: \(Int(pt.x.rounded())), y: \(Int(pt.y.rounded()))")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(DS.secondaryText(for: scheme))
+            }
+
+            if let sel = store.selectedAnnotation {
+                Text("Sel: \(Int(sel.rect.width.rounded())) × \(Int(sel.rect.height.rounded()))")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(DS.secondaryText(for: scheme))
+            }
+
+            Spacer()
+
+            let pct = Int(((zoomFactor ?? lastFitScale) * 100).rounded())
+            let zoomLabel = zoomFactor == nil ? "Fit · \(pct)%" : "\(pct)%"
+            Menu {
+                Button("50%") { zoomFactor = 0.5; panOffset = .zero }
+                Button("100%") { zoomFactor = 1.0; panOffset = .zero }
+                Button("200%") { zoomFactor = 2.0; panOffset = .zero }
+                Divider()
+                Button("Fit to Window") { zoomFactor = nil; panOffset = .zero }
+            } label: {
+                Text(zoomLabel)
+                    .font(.system(size: 11, design: .monospaced))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Zoom (⌘+ / ⌘− / Pinch)")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 26)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    // MARK: - Popovers (Beautify, Layers, Export)
+
+    private var beautifyPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Beautify Export").font(.headline)
+            Picker("Background", selection: $store.beautify.background) {
+                ForEach(BeautifyBackground.allCases) { b in Text(b.label).tag(b) }
+            }
+            .pickerStyle(.menu)
+
+            if store.beautify.isEnabled {
+                HStack {
+                    Text("Padding").font(.caption).frame(width: 58, alignment: .leading)
+                    Slider(value: $store.beautify.padding, in: 12...80).tint(.accentColor)
+                    Text("\(Int(store.beautify.padding))").font(.caption.monospaced()).frame(width: 26)
+                }
+                HStack {
+                    Text("Radius").font(.caption).frame(width: 58, alignment: .leading)
+                    Slider(value: $store.beautify.cornerRadius, in: 0...28).tint(.accentColor)
+                    Text("\(Int(store.beautify.cornerRadius))").font(.caption.monospaced()).frame(width: 26)
+                }
+                HStack {
+                    Text("Shadow").font(.caption).frame(width: 58, alignment: .leading)
+                    Slider(value: $store.beautify.shadowRadius, in: 0...48).tint(.accentColor)
+                    Text("\(Int(store.beautify.shadowRadius))").font(.caption.monospaced()).frame(width: 26)
+                }
+                Toggle("macOS Window Frame", isOn: $store.beautify.showWindowFrame)
+                    .font(.caption)
+            }
+        }
+        .padding(14)
+        .frame(width: 260)
+    }
+
+    private var layersPopover: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Layers (\(store.annotations.count))").font(.headline)
+                Spacer()
+                if !store.annotations.isEmpty {
+                    Button("Clear") { store.clearAll() }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                }
+            }
+            if store.annotations.isEmpty {
+                Text("No annotations yet").font(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
+            } else {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(Array(store.annotations.reversed().enumerated()), id: \.element.id) { _, ann in
+                            let isSel = store.selectedIDs.contains(ann.id)
+                            HStack(spacing: 8) {
+                                Circle().fill(ann.strokeColor.swiftUIColor).frame(width: 10, height: 10)
+                                Text(ann.kind == .text ? "\"\(ann.text)\"" : ann.kind.displayName)
+                                    .font(.system(size: 12))
+                                    .lineLimit(1)
+                                Spacer()
+                                Button {
+                                    store.select(ann.id)
+                                    store.deleteSelected()
+                                } label: {
+                                    Image(systemName: "xmark").font(.system(size: 10))
+                                }.buttonStyle(.borderless)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(isSel ? Color.accentColor.opacity(0.18) : Color.clear))
+                            .contentShape(Rectangle())
+                            .onTapGesture { store.select(ann.id) }
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+        .padding(12)
+        .frame(width: 230)
+    }
+
+    private var exportPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Export Options").font(.headline)
+            Picker("Format", selection: $store.exportConfig.format) {
+                ForEach(ExportFormat.allCases) { f in Text(f.label).tag(f) }
+            }.pickerStyle(.segmented)
+
+            Picker("Scale", selection: $store.exportConfig.scale) {
+                Text("1x").tag(1)
+                Text("2x").tag(2)
+            }.pickerStyle(.segmented)
+
+            TextField("Filename (optional)", text: $store.exportConfig.filename)
+                .textFieldStyle(.roundedBorder)
+                .font(.caption)
+
+            Toggle("Copy & Close Window", isOn: $store.exportConfig.copyAndClose)
+                .font(.caption)
+
+            HStack {
+                Button("Copy Now") {
+                    copyComposite()
+                    if store.exportConfig.copyAndClose { NSApp.terminate(nil) }
+                }.buttonStyle(.bordered)
+                Spacer()
+                Button("Save…") {
+                    showExportPopover = false
+                    saveComposite()
+                }.buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(14)
+        .frame(width: 240)
+    }
+
+    // MARK: - Text Edit Sheet
+
+    private var textEditSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Edit Annotation Text").font(.headline)
+            TextEditor(text: $editingTextDraft)
+                .font(.system(size: 14))
+                .frame(width: 320, height: 90)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+            HStack {
+                Spacer()
+                Button("Cancel") { editingTextID = nil }
+                Button("Done") { commitTextEdit() }
+                    .keyboardShortcut(.return, modifiers: [.command])
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(16)
+    }
+
+    private func beginTextEdit(_ ann: Annotation) {
+        editingTextID = ann.id
+        editingTextDraft = ann.text
+    }
+
+    private func commitTextEdit() {
+        if let id = editingTextID,
+           let idx = store.annotations.firstIndex(where: { $0.id == id }) {
+            let trimmed = editingTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            store.pushUndoSnapshot()
+            store.annotations[idx].text = trimmed.isEmpty ? "Text" : trimmed
+        }
+        editingTextID = nil
+    }
+
+    // MARK: - Actions
+
+    private func runSmartRedact() {
+        let regions = AnnotationRenderer.detectSensitiveRegions(in: baseImage)
+        guard !regions.isEmpty else {
+            showToast("No sensitive text detected")
+            return
+        }
+        store.pushUndoSnapshot()
+        for r in regions {
+            let ann = Annotation(kind: .blur, rect: r, blurMode: store.blurMode, blurScale: store.blurScale)
+            store.annotations.append(ann)
+        }
+        showToast("Redacted \(regions.count) item\(regions.count == 1 ? "" : "s")")
+    }
+
+    private func copyOCRText(region: CGRect?) {
+        let text = AnnotationRenderer.recognizeText(in: baseImage, logicalRegion: region)
+        guard !text.isEmpty else {
+            showToast("No text recognized")
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        showToast("Copied Text (\(text.count) chars)")
+    }
+
+    private func applyCrop(_ rect: CGRect) {
+        guard let cropped = AnnotationRenderer.cropImage(baseImage, to: rect) else { return }
+        store.pushUndoSnapshot()
+        for i in store.annotations.indices {
+            store.annotations[i].rect = store.annotations[i].rect.offsetBy(dx: -rect.minX, dy: -rect.minY)
+        }
+        baseImage = cropped
+        cropRect = nil
+        store.activeTool = .select
+        showToast("Cropped")
+    }
+
+    private func showToast(_ msg: String) {
+        if reduceMotion {
+            statusMessage = msg
+        } else {
+            withAnimation(.easeOut(duration: 0.15)) { statusMessage = msg }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            if reduceMotion {
+                if statusMessage == msg { statusMessage = nil }
+            } else {
+                withAnimation(.easeIn(duration: 0.2)) {
+                    if statusMessage == msg { statusMessage = nil }
+                }
+            }
+        }
+    }
+
+    private func copyComposite() {
+        if AnnotationRenderer.copyToClipboard(
+            baseImage: baseImage, annotations: store.annotations,
+            beautify: store.beautify, scale: store.exportConfig.scale
+        ) {
+            store.isDirty = false
+            showToast("Copied to Clipboard")
+        } else {
+            showToast("Copy Failed")
+        }
+    }
+
+    private func shareComposite() {
+        guard let img = AnnotationRenderer.renderComposite(
+            baseImage: baseImage, annotations: store.annotations,
+            beautify: store.beautify, exportScale: store.exportConfig.scale
+        ), let win = NSApp.keyWindow, let content = win.contentView else { return }
+        let picker = NSSharingServicePicker(items: [img])
+        picker.show(relativeTo: NSRect(x: content.bounds.maxX - 120, y: content.bounds.maxY - 44, width: 1, height: 1), of: content, preferredEdge: .minY)
+    }
+
+    private func saveComposite() {
+        let panel = NSSavePanel()
+        let fmt = store.exportConfig.format
+        panel.allowedContentTypes = fmt == .png ? [.png] : [.jpeg]
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd-HHmmss"
+        let baseName = store.exportConfig.filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        panel.nameFieldStringValue = "\(baseName.isEmpty ? "Screenshot-\(df.string(from: Date()))" : baseName).\(fmt.rawValue)"
+        if panel.runModal() == .OK, let url = panel.url {
+            if AnnotationRenderer.saveImage(
+                baseImage: baseImage, annotations: store.annotations,
+                beautify: store.beautify, format: fmt, scale: store.exportConfig.scale, to: url
+            ) {
+                store.isDirty = false
+                showToast("Saved \(url.lastPathComponent)")
+            } else {
+                showToast("Save Failed")
+            }
+        }
+    }
+
+    private func requestRecapture(mode: CaptureMode, delay: Int) {
+        if store.isDirty {
+            pendingActionAfterDiscard = { recapture(mode: mode, delay: delay) }
+            showDiscardConfirm = true
+        } else {
+            recapture(mode: mode, delay: delay)
+        }
+    }
+
+    private func replaceImageWithConfirm(_ img: NSImage) {
+        let apply = {
+            baseImage = img
+            cropRect = nil
+            zoomFactor = nil
+            panOffset = .zero
+            store.clearAll()
+            store.isDirty = false
+        }
+        if store.isDirty {
+            pendingActionAfterDiscard = apply
+            showDiscardConfirm = true
+        } else {
+            apply()
+        }
+    }
+
+    private func recapture(mode: CaptureMode, delay: Int) {
+        NSApp.hide(nil)
+        let wait = max(0.15, Double(delay))
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            if let img = ScreenshotCapture.capture(mode: mode) {
+                baseImage = img
+                cropRect = nil
+                zoomFactor = nil
+                panOffset = .zero
+                store.clearAll()
+                store.isDirty = false
+            }
+            NSApp.unhide(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    private func pasteImageFromClipboard() {
+        let pb = NSPasteboard.general
+        if let img = NSImage(pasteboard: pb) {
+            replaceImageWithConfirm(img)
+            showToast("Pasted Image")
+        }
+    }
+
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        for p in providers {
+            if p.canLoadObject(ofClass: URL.self) {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    if let url = url, let img = NSImage(contentsOf: url) {
+                        DispatchQueue.main.async { replaceImageWithConfirm(img) }
+                    }
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    // MARK: - Keyboard Shortcuts
+
+    private func installKeyMonitor() {
+        removeKeyMonitor()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
+            if event.keyCode == 49 { // Space for pan
+                if editingTextID == nil && !(NSApp.keyWindow?.firstResponder is NSTextView) {
+                    isSpacePressed = (event.type == .keyDown)
+                    return nil
+                }
+            }
+            guard event.type == .keyDown else { return event }
+            if editingTextID != nil || widthFieldFocused { return event }
+            if NSApp.keyWindow?.firstResponder is NSTextView { return event }
+
+            let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+            if mods == [.command] {
+                switch chars {
+                case "z": store.undo(); return nil
+                case "c": copyComposite(); return nil
+                case "v": pasteImageFromClipboard(); return nil
+                case "s": saveComposite(); return nil
+                case "d": _ = store.duplicateSelected(); return nil
+                case "]": store.bringToFront(); return nil
+                case "[": store.sendToBack(); return nil
+                case "=", "+": zoomFactor = min(4.0, (zoomFactor ?? lastFitScale) + 0.25); return nil
+                case "-": zoomFactor = max(0.25, (zoomFactor ?? lastFitScale) - 0.25); return nil
+                case "0": zoomFactor = nil; panOffset = .zero; return nil
+                default: break
+                }
+            } else if mods == [.command, .shift] {
+                switch chars {
+                case "z": store.redo(); return nil
+                case "x": requestRecapture(mode: .region, delay: 0); return nil
+                default: break
+                }
+            } else if mods.isEmpty || mods == [.shift] {
+                let step: CGFloat = mods == [.shift] ? 10 : 1
+                switch event.keyCode {
+                case 51, 117:
+                    if !store.selectedIDs.isEmpty { store.deleteSelected(); return nil }
+                case 53:
+                    if cropRect != nil { cropRect = nil; return nil }
+                    if !store.selectedIDs.isEmpty { store.select(nil); return nil }
+                case 123:
+                    if !store.selectedIDs.isEmpty { store.nudgeSelected(dx: -step, dy: 0); return nil }
+                case 124:
+                    if !store.selectedIDs.isEmpty { store.nudgeSelected(dx: step, dy: 0); return nil }
+                case 125:
+                    if !store.selectedIDs.isEmpty { store.nudgeSelected(dx: 0, dy: step); return nil }
+                case 126:
+                    if !store.selectedIDs.isEmpty { store.nudgeSelected(dx: 0, dy: -step); return nil }
+                default:
+                    if mods.isEmpty {
+                        switch chars {
+                        case "v": store.activeTool = .select; return nil
+                        case "a": store.activeTool = .arrow; return nil
+                        case "r": store.activeTool = .rectangle; return nil
+                        case "o": store.activeTool = .ellipse; return nil
+                        case "l": store.activeTool = .line; return nil
+                        case "p": store.activeTool = .freehand; return nil
+                        case "h": store.activeTool = .highlighter; return nil
+                        case "t": store.activeTool = .text; return nil
+                        case "n": store.activeTool = .step; return nil
+                        case "b": store.activeTool = .blur; return nil
+                        case "c": store.activeTool = .crop; return nil
+                        case "s": store.activeTool = .spotlight; return nil
+                        case "x": store.activeTool = .ocrCopy; return nil
+                        default: break
+                        }
+                    }
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+    }
+}
+
+// MARK: - Interactive Canvas
+
+private struct ScreenshotCanvasView: View {
+    let baseImage: NSImage
+    @ObservedObject var store: AnnotationStore
+    let scale: CGFloat
+    let isSpacePanning: Bool
+    @Binding var panOffset: CGSize
+    @Binding var cropRect: CGRect?
+    let cropAspect: CropAspect
+    @Binding var ocrRect: CGRect?
+    @Binding var cursorImgPoint: CGPoint?
+    let onEditText: (Annotation) -> Void
+    let onOCRComplete: (CGRect) -> Void
+
+    private enum DragMode {
+        case none
+        case panning(startPan: CGSize, startLoc: CGPoint)
+        case moving(origRects: [UUID: CGRect], startImg: CGPoint)
+        case resizing(id: UUID, handle: ResizeHandle, origRect: CGRect, origRotation: CGFloat)
+        case rotating(id: UUID, center: CGPoint, startAngle: CGFloat, origRotation: CGFloat)
+        case creating(id: UUID, startImg: CGPoint, rawPoints: [CGPoint])
+        case cropping(startImg: CGPoint)
+        case ocrSelecting(startImg: CGPoint)
+    }
+
+    @State private var dragMode: DragMode = .none
+    @State private var activeRotationDeg: Int? = nil
+
+    private var rotateHandleOffsetImg: CGFloat { 26 / max(scale, 0.2) }
+    private var handleHitRadiusImg: CGFloat { 10 / max(scale, 0.2) }
+    private var bodyHitToleranceImg: CGFloat { 8 / max(scale, 0.2) }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Image(nsImage: baseImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: baseImage.size.width * scale, height: baseImage.size.height * scale)
+
+            Canvas { context, size in
+                context.withCGContext { cg in
+                    cg.saveGState()
+                    cg.scaleBy(x: scale, y: scale)
+                    for ann in store.annotations {
+                        AnnotationRenderer.draw(ann, in: cg, baseImage: baseImage)
+                    }
+                    cg.restoreGState()
+                }
+
+                for ann in store.annotations where store.selectedIDs.contains(ann.id) {
+                    drawSelectionOverlay(ann, showHandles: store.selectedIDs.count == 1, in: &context)
+                }
+
+                if let crop = cropRect {
+                    drawCropOverlay(crop, canvasSize: size, in: &context)
+                }
+
+                if let ocr = ocrRect {
+                    let scaled = CGRect(x: ocr.minX * scale, y: ocr.minY * scale, width: ocr.width * scale, height: ocr.height * scale)
+                    context.fill(Path(scaled), with: .color(Color.accentColor.opacity(0.15)))
+                    context.stroke(Path(scaled), with: .color(Color.accentColor), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                }
+            }
+            .allowsHitTesting(false)
+
+            if let deg = activeRotationDeg, let sel = store.selectedAnnotation {
+                let knob = sel.handlePosition(.rotate, rotateOffset: rotateHandleOffsetImg)
+                Text("\(deg)°")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.accentColor))
+                    .position(x: knob.x * scale, y: max(14, knob.y * scale - 20))
+                    .allowsHitTesting(false)
+            }
+        }
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let loc):
+                cursorImgPoint = CGPoint(x: loc.x / scale, y: loc.y / scale)
+            case .ended:
+                cursorImgPoint = nil
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .onChanged { value in
+                    let imgPt = CGPoint(x: value.location.x / scale, y: value.location.y / scale)
+                    cursorImgPoint = imgPt
+                    if case .none = dragMode {
+                        beginDrag(at: imgPt, rawLoc: value.location)
+                    } else {
+                        updateDrag(to: imgPt, rawLoc: value.location)
+                    }
+                }
+                .onEnded { _ in
+                    endDrag()
+                }
+        )
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded {
+                if let sel = store.selectedAnnotation, sel.kind == .text {
+                    onEditText(sel)
+                }
+            }
+        )
+    }
+
+    private func drawCropOverlay(_ rect: CGRect, canvasSize: CGSize, in context: inout GraphicsContext) {
+        let scaled = CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)
+        var dim = Path(CGRect(origin: .zero, size: canvasSize))
+        dim.addRect(scaled)
+        context.fill(dim, with: .color(Color.black.opacity(0.45)), style: FillStyle(eoFill: true))
+        context.stroke(Path(scaled), with: .color(.white), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+    }
+
+    private func drawSelectionOverlay(_ ann: Annotation, showHandles: Bool, in context: inout GraphicsContext) {
+        let s = scale
+        let corners = [
+            ann.toWorld(CGPoint(x: ann.rect.minX, y: ann.rect.minY)),
+            ann.toWorld(CGPoint(x: ann.rect.maxX, y: ann.rect.minY)),
+            ann.toWorld(CGPoint(x: ann.rect.maxX, y: ann.rect.maxY)),
+            ann.toWorld(CGPoint(x: ann.rect.minX, y: ann.rect.maxY))
+        ].map { CGPoint(x: $0.x * s, y: $0.y * s) }
+
+        var box = Path()
+        box.move(to: corners[0])
+        box.addLine(to: corners[1])
+        box.addLine(to: corners[2])
+        box.addLine(to: corners[3])
+        box.closeSubpath()
+
+        context.stroke(box, with: .color(Color.accentColor), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+        guard showHandles else { return }
+
+        let topMid = ann.toWorld(CGPoint(x: ann.rect.midX, y: ann.rect.minY))
+        let rotKnob = ann.handlePosition(.rotate, rotateOffset: rotateHandleOffsetImg)
+        var stem = Path()
+        stem.move(to: CGPoint(x: topMid.x * s, y: topMid.y * s))
+        stem.addLine(to: CGPoint(x: rotKnob.x * s, y: rotKnob.y * s))
+        context.stroke(stem, with: .color(Color.accentColor), lineWidth: 1.5)
+
+        for handle in ResizeHandle.allCases {
+            let p = ann.handlePosition(handle, rotateOffset: rotateHandleOffsetImg)
+            let pt = CGPoint(x: p.x * s, y: p.y * s)
+            let r: CGFloat = (handle == .rotate) ? 5.5 : 4.5
+            let circle = Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2))
+            context.fill(circle, with: .color(.white))
+            context.stroke(circle, with: .color(Color.accentColor), lineWidth: 1.75)
+        }
+    }
+
+    private func beginDrag(at pt: CGPoint, rawLoc: CGPoint) {
+        if isSpacePanning {
+            dragMode = .panning(startPan: panOffset, startLoc: rawLoc)
+            return
+        }
+
+        if store.activeTool == .crop {
+            store.select(nil)
+            cropRect = CGRect(origin: pt, size: .zero)
+            dragMode = .cropping(startImg: pt)
+            return
+        }
+
+        if store.activeTool == .ocrCopy {
+            store.select(nil)
+            ocrRect = CGRect(origin: pt, size: .zero)
+            dragMode = .ocrSelecting(startImg: pt)
+            return
+        }
+
+        if store.selectedIDs.count == 1,
+           let sel = store.selectedAnnotation,
+           let handle = sel.hitTestHandle(pt, handleRadius: handleHitRadiusImg, rotateOffset: rotateHandleOffsetImg) {
+            store.beginInteractiveEdit()
+            if handle == .rotate {
+                let startAngle = atan2(pt.y - sel.center.y, pt.x - sel.center.x)
+                dragMode = .rotating(id: sel.id, center: sel.center, startAngle: startAngle, origRotation: sel.rotation)
+            } else {
+                dragMode = .resizing(id: sel.id, handle: handle, origRect: sel.rect, origRotation: sel.rotation)
+            }
+            return
+        }
+
+        if let hitID = store.hitTestAnnotation(at: pt, tolerance: bodyHitToleranceImg) {
+            let shiftHeld = NSEvent.modifierFlags.contains(.shift)
+            let optionHeld = NSEvent.modifierFlags.contains(.option)
+
+            if shiftHeld {
+                store.select(hitID, additive: true)
+            } else if !store.selectedIDs.contains(hitID) {
+                store.select(hitID)
+            }
+
+            if optionHeld {
+                _ = store.duplicateSelected(offset: 0)
+            }
+
+            store.beginInteractiveEdit()
+            var origRects: [UUID: CGRect] = [:]
+            for ann in store.annotations where store.selectedIDs.contains(ann.id) {
+                origRects[ann.id] = ann.rect
+            }
+            dragMode = .moving(origRects: origRects, startImg: pt)
+            return
+        }
+
+        store.select(nil)
+        guard store.activeTool != .select else { return }
+
+        store.beginInteractiveEdit()
+        let kind: AnnotationKind
+        switch store.activeTool {
+        case .select, .crop, .ocrCopy: return
+        case .arrow: kind = .arrow
+        case .rectangle: kind = .rectangle
+        case .ellipse: kind = .ellipse
+        case .line: kind = .line
+        case .freehand: kind = .freehand
+        case .highlighter: kind = .highlighter
+        case .text: kind = .text
+        case .step: kind = .step
+        case .blur: kind = .blur
+        case .spotlight: kind = .spotlight
+        }
+
+        var ann = Annotation(
+            kind: kind,
+            rect: CGRect(x: pt.x, y: pt.y, width: 1, height: 1),
+            strokeColor: store.strokeColor,
+            fillColor: store.fillColor,
+            hasFill: store.hasFill,
+            strokeWidth: store.strokeWidth,
+            strokeStyle: store.strokeStyle,
+            arrowHeadStyle: store.arrowHeadStyle,
+            cornerRadius: store.cornerRadius,
+            text: "Text",
+            fontSize: store.fontSize,
+            fontStyle: store.fontStyle,
+            isBold: store.isBold,
+            isItalic: store.isItalic,
+            textAlignment: store.textAlignment,
+            opacity: kind == .highlighter ? store.highlightOpacity : store.penOpacity,
+            stepNumber: store.nextStepCounter,
+            blurMode: store.blurMode,
+            blurScale: store.blurScale
+        )
+
+        if kind == .text {
+            ann.rect = CGRect(x: pt.x, y: pt.y, width: 180, height: max(40, store.fontSize * 1.6))
+            store.annotations.append(ann)
+            store.select(ann.id)
+            store.commitInteractiveEdit()
+            dragMode = .none
+            onEditText(ann)
+            return
+        }
+
+        if kind == .step {
+            let side = store.stepSize
+            ann.rect = CGRect(x: pt.x - side / 2, y: pt.y - side / 2, width: side, height: side)
+            store.nextStepCounter += 1
+            store.annotations.append(ann)
+            store.select(ann.id)
+            store.commitInteractiveEdit()
+            dragMode = .none
+            return
+        }
+
+        if kind == .freehand || kind == .highlighter {
+            ann.normPoints = [CGPoint(x: 0.5, y: 0.5)]
+        }
+
+        store.annotations.append(ann)
+        store.select(ann.id)
+        dragMode = .creating(id: ann.id, startImg: pt, rawPoints: [pt])
+    }
+
+    private func updateDrag(to pt: CGPoint, rawLoc: CGPoint) {
+        switch dragMode {
+        case .none:
+            break
+
+        case .panning(let startPan, let startLoc):
+            panOffset = CGSize(
+                width: startPan.width + (rawLoc.x - startLoc.x),
+                height: startPan.height + (rawLoc.y - startLoc.y)
+            )
+
+        case .cropping(let startImg):
+            let cx = max(0, min(baseImage.size.width, pt.x))
+            let cy = max(0, min(baseImage.size.height, pt.y))
+            let w = abs(cx - startImg.x)
+            var h = abs(cy - startImg.y)
+            if let r = cropAspect.ratio {
+                h = w / r
+            }
+            let minX = cx >= startImg.x ? startImg.x : startImg.x - w
+            let minY = cy >= startImg.y ? startImg.y : startImg.y - h
+            cropRect = CGRect(x: max(0, minX), y: max(0, minY), width: w, height: h)
+
+        case .ocrSelecting(let startImg):
+            ocrRect = CGRect(
+                x: min(startImg.x, pt.x), y: min(startImg.y, pt.y),
+                width: abs(pt.x - startImg.x), height: abs(pt.y - startImg.y)
+            )
+
+        case .moving(let origRects, let startImg):
+            let dx = pt.x - startImg.x
+            let dy = pt.y - startImg.y
+            for idx in store.annotations.indices {
+                if let orig = origRects[store.annotations[idx].id] {
+                    store.annotations[idx].rect = orig.offsetBy(dx: dx, dy: dy)
+                }
+            }
+
+        case .rotating(let id, let center, let startAngle, let origRotation):
+            guard let idx = store.annotations.firstIndex(where: { $0.id == id }) else { return }
+            let curAngle = atan2(pt.y - center.y, pt.x - center.x)
+            var next = origRotation + (curAngle - startAngle)
+            if NSEvent.modifierFlags.contains(.shift) {
+                let step = CGFloat.pi / 12
+                next = (next / step).rounded() * step
+            }
+            store.annotations[idx].rotation = next
+            activeRotationDeg = Int((next * 180 / .pi).rounded())
+
+        case .resizing(let id, let handle, let origRect, let origRotation):
+            guard let idx = store.annotations.firstIndex(where: { $0.id == id }) else { return }
+            let c = CGPoint(x: origRect.midX, y: origRect.midY)
+            let dx = pt.x - c.x
+            let dy = pt.y - c.y
+            let cosA = cos(-origRotation)
+            let sinA = sin(-origRotation)
+            let localPt = CGPoint(x: c.x + dx * cosA - dy * sinA, y: c.y + dx * sinA + dy * cosA)
+
+            var minX = origRect.minX, maxX = origRect.maxX
+            var minY = origRect.minY, maxY = origRect.maxY
+            let minDim: CGFloat = 12
+
+            switch handle {
+            case .topLeft:     minX = min(localPt.x, maxX - minDim); minY = min(localPt.y, maxY - minDim)
+            case .top:         minY = min(localPt.y, maxY - minDim)
+            case .topRight:    maxX = max(localPt.x, minX + minDim); minY = min(localPt.y, maxY - minDim)
+            case .left:        minX = min(localPt.x, maxX - minDim)
+            case .right:       maxX = max(localPt.x, minX + minDim)
+            case .bottomLeft:  minX = min(localPt.x, maxX - minDim); maxY = max(localPt.y, minY + minDim)
+            case .bottom:      maxY = max(localPt.y, minY + minDim)
+            case .bottomRight: maxX = max(localPt.x, minX + minDim); maxY = max(localPt.y, minY + minDim)
+            case .rotate:      break
+            }
+
+            let newLocalRect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+            let dcx = newLocalRect.midX - origRect.midX
+            let dcy = newLocalRect.midY - origRect.midY
+            let cosW = cos(origRotation)
+            let sinW = sin(origRotation)
+            let worldCenter = CGPoint(
+                x: origRect.midX + dcx * cosW - dcy * sinW,
+                y: origRect.midY + dcx * sinW + dcy * cosW
+            )
+            store.annotations[idx].rect = CGRect(
+                x: worldCenter.x - newLocalRect.width / 2,
+                y: worldCenter.y - newLocalRect.height / 2,
+                width: newLocalRect.width,
+                height: newLocalRect.height
+            )
+
+        case .creating(let id, let startImg, var rawPoints):
+            guard let idx = store.annotations.firstIndex(where: { $0.id == id }) else { return }
+            let kind = store.annotations[idx].kind
+            if kind == .freehand || kind == .highlighter {
+                if let last = rawPoints.last, hypot(pt.x - last.x, pt.y - last.y) >= 2 {
+                    rawPoints.append(pt)
+                    dragMode = .creating(id: id, startImg: startImg, rawPoints: rawPoints)
+                    let xs = rawPoints.map(\.x), ys = rawPoints.map(\.y)
+                    let minX = xs.min() ?? pt.x, maxX = xs.max() ?? pt.x
+                    let minY = ys.min() ?? pt.y, maxY = ys.max() ?? pt.y
+                    let w = max(maxX - minX, 2), h = max(maxY - minY, 2)
+                    store.annotations[idx].rect = CGRect(x: minX, y: minY, width: w, height: h)
+                    store.annotations[idx].normPoints = rawPoints.map {
+                        CGPoint(x: ($0.x - minX) / w, y: ($0.y - minY) / h)
+                    }
+                }
+            } else {
+                let minX = min(startImg.x, pt.x), minY = min(startImg.y, pt.y)
+                let w = max(abs(pt.x - startImg.x), 2), h = max(abs(pt.y - startImg.y), 2)
+                store.annotations[idx].rect = CGRect(x: minX, y: minY, width: w, height: h)
+                if kind == .arrow || kind == .line {
+                    store.annotations[idx].startNorm = CGPoint(x: (startImg.x - minX) / w, y: (startImg.y - minY) / h)
+                    store.annotations[idx].endNorm = CGPoint(x: (pt.x - minX) / w, y: (pt.y - minY) / h)
+                }
+            }
+        }
+    }
+
+    private func endDrag() {
+        if case .ocrSelecting = dragMode, let r = ocrRect {
+            ocrRect = nil
+            if r.width > 8 && r.height > 8 {
+                onOCRComplete(r)
+            }
+        }
+        if case .creating(let id, _, _) = dragMode,
+           let idx = store.annotations.firstIndex(where: { $0.id == id }) {
+            let r = store.annotations[idx].rect
+            if r.width < 4 && r.height < 4 {
+                store.annotations.remove(at: idx)
+                store.select(nil)
+            }
+        }
+        activeRotationDeg = nil
+        dragMode = .none
+        store.commitInteractiveEdit()
+    }
+}

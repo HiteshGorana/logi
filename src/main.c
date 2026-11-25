@@ -17,8 +17,10 @@
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #include <fcntl.h>
+#include <mach-o/dyld.h>
 #include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,6 +100,45 @@ static void on_trackpad_gesture(void *ctx, trackpad_gesture_t g, action_kind_t a
 
 static bool g_reloading = false;
 
+extern char **environ;
+
+static void launch_screenshot_tool(void) {
+    char exe_path[1024];
+    uint32_t sz = sizeof(exe_path);
+    char candidate[1280];
+    const char *chosen = NULL;
+
+    if (_NSGetExecutablePath(exe_path, &sz) == 0) {
+        char *slash = strrchr(exe_path, '/');
+        if (slash) {
+            *slash = '\0';
+            snprintf(candidate, sizeof(candidate), "%s/../gui/.build/release/LogidSettings", exe_path);
+            if (access(candidate, X_OK) == 0) chosen = candidate;
+            if (!chosen) {
+                snprintf(candidate, sizeof(candidate), "%s/LogidSettings", exe_path);
+                if (access(candidate, X_OK) == 0) chosen = candidate;
+            }
+        }
+    }
+    if (!chosen && access("/Applications/Logid.app/Contents/MacOS/LogidSettings", X_OK) == 0) {
+        chosen = "/Applications/Logid.app/Contents/MacOS/LogidSettings";
+    }
+    if (!chosen) {
+        log_warn("screenshot", "LogidSettings binary not found");
+        return;
+    }
+
+    signal(SIGCHLD, SIG_IGN);
+    char *argv[] = { (char *)chosen, "--screenshot", NULL };
+    pid_t pid = 0;
+    int rc = posix_spawn(&pid, chosen, NULL, NULL, argv, environ);
+    if (rc != 0) {
+        log_warn("screenshot", "posix_spawn failed: %d", rc);
+    } else {
+        log_info("screenshot", "launched capture (pid=%d)", (int)pid);
+    }
+}
+
 static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
                                 CGEventRef event, void *refcon) {
     (void)proxy;
@@ -121,6 +162,12 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
         CGEventFlags fl = CGEventGetFlags(event);
         const CGEventFlags mods = kCGEventFlagMaskCommand | kCGEventFlagMaskControl |
                                   kCGEventFlagMaskAlternate | kCGEventFlagMaskShift;
+        if (kc == 7 /* kVK_ANSI_X */ &&
+            (fl & mods) == (kCGEventFlagMaskCommand | kCGEventFlagMaskShift)) {
+            log_info("screenshot", "Capture Area (Cmd+Shift+X)");
+            launch_screenshot_tool();
+            return NULL;
+        }
         if ((fl & mods) == 0) {
             int fidx = keycode_to_fkey_index(kc);
             if (fidx >= 0 && g_fkey_remaps[fidx][0]) {
