@@ -34,8 +34,15 @@ struct KeyboardTabView: View {
     @State private var selectedKeyID: String = "mic_mute"
     @State private var hoveredMenu: Bool = false
     @State private var isRecordingShortcut: Bool = false
+    @State private var recordPulse: Bool = false
+    @State private var isEditingShortcutText: Bool = false
+    @State private var shortcutDraft: String = ""
+    @State private var showResetAllConfirm: Bool = false
     @State private var shortcutMonitor: Any? = nil
     @FocusState private var keyMapFocused: Bool
+    @FocusState private var shortcutFieldFocused: Bool
+
+    private static let controlWidth: CGFloat = 220
 
     private var isConnected: Bool {
         !store.live.keyboardName.isEmpty && store.live.keyboardName != "No keyboard detected"
@@ -88,11 +95,101 @@ struct KeyboardTabView: View {
         case "native": return "Native function"
         case "exec": return "Run Shell Command"
         case "shortcut":
-            let raw = store.config.mxKeysRemap[keyID] ?? ""
-            let spec = raw.hasPrefix("shortcut:") ? String(raw.dropFirst(9)) : raw
-            return spec.isEmpty ? "Keyboard Shortcut" : spec
+            let spec = rawShortcutSpec(for: keyID)
+            let caps = shortcutTokens(from: spec)
+            return caps.isEmpty ? "Custom shortcut" : caps.joined()
         default: return ActionCatalog.all.first(where: { $0.id == mode })?.label ?? mode
         }
+    }
+
+    private func dropdownSummary(for keyID: String) -> String {
+        let mode = actionMode(for: keyID)
+        if mode == "shortcut" { return "Custom shortcut" }
+        return actionSummary(for: keyID)
+    }
+
+    private func rawShortcutSpec(for keyID: String) -> String {
+        let raw = store.config.mxKeysRemap[keyID] ?? ""
+        return raw.hasPrefix("shortcut:") ? String(raw.dropFirst(9)) : ""
+    }
+
+    private func normalizeShortcutInput(_ input: String) -> String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        let s = trimmed
+            .replacingOccurrences(of: "⌃", with: "ctrl+")
+            .replacingOccurrences(of: "⌥", with: "opt+")
+            .replacingOccurrences(of: "⌘", with: "cmd+")
+            .replacingOccurrences(of: "⇧", with: "shift+")
+            .replacingOccurrences(of: " ", with: "+")
+        let rawParts = s.lowercased().split(separator: "+").map(String.init).filter { !$0.isEmpty }
+        guard !rawParts.isEmpty else { return nil }
+        var hasCtrl = false, hasOpt = false, hasCmd = false, hasShift = false
+        var keyPart: String? = nil
+        for p in rawParts {
+            switch p {
+            case "ctrl", "control": hasCtrl = true
+            case "opt", "option", "alt": hasOpt = true
+            case "cmd", "command": hasCmd = true
+            case "shift": hasShift = true
+            default:
+                if keyPart != nil { return nil }
+                keyPart = p
+            }
+        }
+        guard let k = keyPart, !k.isEmpty else { return nil }
+        let validNamed: Set<String> = ["return", "enter", "tab", "space", "delete", "backspace", "esc", "escape", "left", "right", "up", "down"]
+        if k.count > 1 && !validNamed.contains(k) { return nil }
+        var out: [String] = []
+        if hasCtrl { out.append("ctrl") }
+        if hasOpt { out.append("opt") }
+        if hasCmd { out.append("cmd") }
+        if hasShift { out.append("shift") }
+        out.append(k == "enter" ? "return" : (k == "backspace" ? "delete" : k))
+        return out.joined(separator: "+")
+    }
+
+    private func shortcutTokens(from spec: String) -> [String] {
+        guard let norm = normalizeShortcutInput(spec), !norm.isEmpty else { return [] }
+        return norm.split(separator: "+").map { tok -> String in
+            switch tok {
+            case "ctrl": return "⌃"
+            case "opt": return "⌥"
+            case "cmd": return "⌘"
+            case "shift": return "⇧"
+            case "return": return "↩"
+            case "tab": return "⇥"
+            case "space": return "Space"
+            case "delete": return "⌫"
+            case "left": return "←"
+            case "right": return "→"
+            case "up": return "↑"
+            case "down": return "↓"
+            default: return tok.uppercased()
+            }
+        }
+    }
+
+    private func shortcutConflict(for keyID: String, spec: String) -> String? {
+        guard let norm = normalizeShortcutInput(spec), !norm.isEmpty else { return nil }
+        for (otherKey, val) in store.config.mxKeysRemap where otherKey != keyID && val.hasPrefix("shortcut:") {
+            let otherSpec = String(val.dropFirst(9))
+            if normalizeShortcutInput(otherSpec) == norm {
+                let label = mxKeysTopRow.first(where: { $0.id == otherKey })?.shortLabel ?? otherKey
+                return "Conflicts with \(label)"
+            }
+        }
+        for (tileAct, sc) in store.config.tileShortcuts where !sc.isEmpty && sc != "none" {
+            if normalizeShortcutInput(sc) == norm {
+                return "Conflicts with Tiling (\(tileAct))"
+            }
+        }
+        for (bspAct, sc) in store.config.bspShortcuts where !sc.isEmpty && sc != "none" {
+            if normalizeShortcutInput(sc) == norm {
+                return "Conflicts with BSP (\(bspAct))"
+            }
+        }
+        return nil
     }
 
     private func keyCap(_ key: MXKeySpec) -> some View {
@@ -183,8 +280,7 @@ struct KeyboardTabView: View {
                     connected: isConnected,
                     battery: store.live.keyboardBattery,
                     charging: store.live.keyboardCharging,
-                    checking: store.isProbingDevices,
-                    onRescan: { store.refreshLive() }
+                    checking: store.isProbingDevices
                 )
             } header: {
                 Text("CONNECTED KEYBOARD")
@@ -286,16 +382,24 @@ struct KeyboardTabView: View {
                                                 _ = store.config.mxKeysRemap.removeValue(forKey: sel.id)
                                             }
                                         }
-                                        .buttonStyle(.link)
-                                        .font(.system(size: 12))
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
                                     }
                                 }
-                                Text("Default: \(sel.defaultAction) · \(sel.shortLabel)")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 4) {
+                                    Text("Default: \(sel.defaultAction) · \(sel.shortLabel)")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                    if isCustom {
+                                        Text("· Now: \(actionSummary(for: sel.id))")
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                }
                             }
                             Spacer()
-                            keyActionPillMenu(mode: mode, summary: actionSummary(for: sel.id), selection: modeBinding)
+                            keyActionPillMenu(mode: mode, summary: dropdownSummary(for: sel.id), selection: modeBinding)
                         }
 
                         if mode == "exec" {
@@ -306,39 +410,133 @@ struct KeyboardTabView: View {
                                 },
                                 set: { store.config.mxKeysRemap[sel.id] = "exec:\($0)" }
                             )
-                            HStack(spacing: 6) {
-                                Image(systemName: "terminal")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("Shell command (e.g. open -a Terminal)", text: cmdBinding)
+                            HStack(spacing: 10) {
+                                Text("Command")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                TextField("e.g. open -a Terminal", text: cmdBinding)
                                     .font(.system(.caption, design: .monospaced))
                                     .textFieldStyle(.roundedBorder)
+                                    .frame(width: Self.controlWidth)
                             }
                         } else if mode == "shortcut" {
-                            let scBinding = Binding<String>(
-                                get: {
-                                    let v = store.config.mxKeysRemap[sel.id] ?? ""
-                                    return v.hasPrefix("shortcut:") ? String(v.dropFirst(9)) : v
-                                },
-                                set: { store.config.mxKeysRemap[sel.id] = "shortcut:\($0)" }
-                            )
-                            HStack(spacing: 8) {
-                                Image(systemName: "command")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("Shortcut (e.g. cmd+shift+4)", text: scBinding)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .textFieldStyle(.roundedBorder)
-                                Button(isRecordingShortcut ? "Press keys… (Esc)" : "Record") {
-                                    if isRecordingShortcut {
-                                        stopRecordingShortcut()
-                                    } else {
-                                        startRecordingShortcut(for: sel.id)
+                            let spec = rawShortcutSpec(for: sel.id)
+                            let tokens = shortcutTokens(from: spec)
+                            let isInvalid = !spec.isEmpty && normalizeShortcutInput(spec) == nil
+                            let conflict = isInvalid ? nil : shortcutConflict(for: sel.id, spec: spec)
+
+                            VStack(alignment: .trailing, spacing: 4) {
+                                HStack(alignment: .center, spacing: 10) {
+                                    Text("Shortcut")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    HStack(spacing: 5) {
+                                        if isRecordingShortcut {
+                                            Text("Press keys…")
+                                                .font(.system(size: 12.5, weight: .medium))
+                                                .foregroundStyle(Color.accentColor)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        } else if isEditingShortcutText {
+                                            TextField("e.g. cmd+shift+4", text: $shortcutDraft)
+                                                .textFieldStyle(.plain)
+                                                .font(.system(size: 12.5, design: .monospaced))
+                                                .focused($shortcutFieldFocused)
+                                                .onSubmit { commitShortcutDraft(for: sel.id) }
+                                                .onChange(of: shortcutFieldFocused) { focused in
+                                                    if !focused { commitShortcutDraft(for: sel.id) }
+                                                }
+                                        } else if !tokens.isEmpty {
+                                            HStack(spacing: 3) {
+                                                ForEach(Array(tokens.enumerated()), id: \.offset) { _, tok in
+                                                    Text(tok)
+                                                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                                        .padding(.horizontal, 5)
+                                                        .padding(.vertical, 1.5)
+                                                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                                }
+                                            }
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .contentShape(Rectangle())
+                                            .onTapGesture {
+                                                shortcutDraft = spec
+                                                isEditingShortcutText = true
+                                                shortcutFieldFocused = true
+                                            }
+                                        } else {
+                                            Text("e.g. cmd+shift+4")
+                                                .font(.system(size: 12.5))
+                                                .foregroundStyle(.tertiary)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .contentShape(Rectangle())
+                                                .onTapGesture {
+                                                    shortcutDraft = spec
+                                                    isEditingShortcutText = true
+                                                    shortcutFieldFocused = true
+                                                }
+                                        }
+
+                                        if !spec.isEmpty && !isRecordingShortcut {
+                                            Button {
+                                                store.config.mxKeysRemap[sel.id] = "shortcut:"
+                                                shortcutDraft = ""
+                                            } label: {
+                                                Image(systemName: "xmark.circle.fill")
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .help("Clear shortcut")
+                                        }
+
+                                        Button(isRecordingShortcut ? "Esc" : "Record") {
+                                            if isRecordingShortcut {
+                                                stopRecordingShortcut()
+                                            } else {
+                                                isEditingShortcutText = false
+                                                startRecordingShortcut(for: sel.id)
+                                            }
+                                        }
+                                        .font(.system(size: 11, weight: .medium))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2.5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                .fill(isRecordingShortcut ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.07))
+                                        )
+                                        .foregroundStyle(isRecordingShortcut ? Color.accentColor : .primary)
+                                        .buttonStyle(.plain)
                                     }
+                                    .padding(.horizontal, 8)
+                                    .frame(width: Self.controlWidth, height: 28)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(Color(nsColor: .controlBackgroundColor))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .stroke(
+                                                isRecordingShortcut
+                                                    ? Color.accentColor.opacity(recordPulse ? 0.95 : 0.35)
+                                                    : (isInvalid ? Color.red.opacity(0.8) : (conflict != nil ? Color.orange.opacity(0.8) : Color.primary.opacity(0.16))),
+                                                lineWidth: isRecordingShortcut ? 1.5 : 0.9
+                                            )
+                                    )
+                                    .animation(isRecordingShortcut ? .easeInOut(duration: 0.7).repeatForever(autoreverses: true) : .default, value: recordPulse)
                                 }
-                                .controlSize(.small)
-                                .buttonStyle(.bordered)
-                                .tint(isRecordingShortcut ? .red : .accentColor)
+
+                                if isInvalid {
+                                    Text("Invalid shortcut — use format like cmd+shift+4")
+                                        .font(.caption2)
+                                        .foregroundStyle(.red)
+                                        .frame(width: Self.controlWidth, alignment: .leading)
+                                } else if let conflict {
+                                    Text(conflict)
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                        .frame(width: Self.controlWidth, alignment: .leading)
+                                }
                             }
                             .onDisappear { stopRecordingShortcut() }
                         }
@@ -352,6 +550,7 @@ struct KeyboardTabView: View {
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             ForEach(customizedKeys) { key in
+                                let isSelChip = selectedKeyID == key.id
                                 HStack(spacing: 4) {
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.12)) {
@@ -359,8 +558,8 @@ struct KeyboardTabView: View {
                                         }
                                     } label: {
                                         Text("\(key.shortLabel) → \(actionSummary(for: key.id))")
-                                            .font(.caption2)
-                                            .foregroundStyle(Color.accentColor)
+                                            .font(.caption2.weight(isSelChip ? .semibold : .regular))
+                                            .foregroundStyle(isSelChip ? .white : Color.accentColor)
                                     }
                                     .buttonStyle(.plain)
                                     .help("Select \(key.title) (\(actionSummary(for: key.id)))")
@@ -372,24 +571,43 @@ struct KeyboardTabView: View {
                                     } label: {
                                         Image(systemName: "xmark")
                                             .font(.system(size: 8, weight: .bold))
-                                            .foregroundStyle(Color.accentColor.opacity(0.75))
+                                            .foregroundStyle(isSelChip ? .white.opacity(0.85) : Color.accentColor.opacity(0.75))
                                     }
                                     .buttonStyle(.plain)
                                     .help("Reset \(key.shortLabel)")
                                 }
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
-                                .background(Color.accentColor.opacity(0.10), in: Capsule())
+                                .background(
+                                    isSelChip ? Color.accentColor : Color.accentColor.opacity(0.10),
+                                    in: Capsule()
+                                )
                             }
                             Spacer()
                             if customizedKeys.count >= 2 {
                                 Button("Reset all") {
-                                    withAnimation(.easeInOut(duration: 0.14)) {
-                                        store.config.mxKeysRemap.removeAll()
+                                    if customizedKeys.count >= 3 {
+                                        showResetAllConfirm = true
+                                    } else {
+                                        withAnimation(.easeInOut(duration: 0.14)) {
+                                            store.config.mxKeysRemap.removeAll()
+                                        }
                                     }
                                 }
                                 .buttonStyle(.link)
                                 .font(.caption2)
+                                .confirmationDialog(
+                                    "Reset all \(customizedKeys.count) customized keys?",
+                                    isPresented: $showResetAllConfirm,
+                                    titleVisibility: .visible
+                                ) {
+                                    Button("Reset All", role: .destructive) {
+                                        withAnimation(.easeInOut(duration: 0.14)) {
+                                            store.config.mxKeysRemap.removeAll()
+                                        }
+                                    }
+                                    Button("Cancel", role: .cancel) {}
+                                }
                             }
                         }
                         .id("customized-chips")
@@ -556,7 +774,7 @@ struct KeyboardTabView: View {
         .padding(.leading, 4)
         .padding(.trailing, 8)
         .padding(.vertical, 5)
-        .frame(width: 196)
+        .frame(width: Self.controlWidth)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(hoveredMenu ? Color.accentColor.opacity(0.08) : Color(nsColor: .controlBackgroundColor))
@@ -583,8 +801,8 @@ struct KeyboardTabView: View {
                 Button {
                     selection.wrappedValue = "shortcut"
                 } label: {
-                    if mode == "shortcut" { Label("Keyboard Shortcut…", systemImage: "checkmark") }
-                    else { Text("Keyboard Shortcut…") }
+                    if mode == "shortcut" { Label("Custom shortcut", systemImage: "checkmark") }
+                    else { Text("Custom shortcut") }
                 }
                 Button {
                     selection.wrappedValue = "exec"
@@ -612,17 +830,29 @@ struct KeyboardTabView: View {
         .onHover { hoveredMenu = $0 }
     }
 
+    private func commitShortcutDraft(for keyID: String) {
+        let trimmed = shortcutDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let norm = normalizeShortcutInput(trimmed) {
+            store.config.mxKeysRemap[keyID] = "shortcut:\(norm)"
+        } else {
+            store.config.mxKeysRemap[keyID] = "shortcut:\(trimmed)"
+        }
+        isEditingShortcutText = false
+    }
+
     private func stopRecordingShortcut() {
         if let m = shortcutMonitor {
             NSEvent.removeMonitor(m)
             shortcutMonitor = nil
         }
         isRecordingShortcut = false
+        recordPulse = false
     }
 
     private func startRecordingShortcut(for keyID: String) {
         stopRecordingShortcut()
         isRecordingShortcut = true
+        recordPulse = true
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == 53 { // Escape cancels
                 stopRecordingShortcut()
