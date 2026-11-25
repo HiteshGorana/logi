@@ -1,4 +1,5 @@
 #include "inject.h"
+#include "tile.h"
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <IOKit/hidsystem/IOHIDLib.h>
@@ -256,4 +257,26 @@ void inject_shell_command(const char *cmd) {
     } else if (pid > 0) {
         waitpid(pid, NULL, 0);
     }
+}
+
+void inject_shortcut(const char *spec) {
+    if (!spec || !*spec) return;
+    tile_shortcut_t sc;
+    if (!tile_parse_shortcut(spec, &sc) || !sc.enabled) return;
+    CGEventFlags flags = 0;
+    if (sc.mods & TILE_MOD_CTRL)  flags |= kCGEventFlagMaskControl;
+    if (sc.mods & TILE_MOD_OPT)   flags |= kCGEventFlagMaskAlternate;
+    if (sc.mods & TILE_MOD_SHIFT) flags |= kCGEventFlagMaskShift;
+    if (sc.mods & TILE_MOD_CMD)   flags |= kCGEventFlagMaskCommand;
+    CGEventRef down = CGEventCreateKeyboardEvent(NULL, sc.keycode, true);
+    CGEventRef up   = CGEventCreateKeyboardEvent(NULL, sc.keycode, false);
+    if (down && up) {
+        CGEventSetFlags(down, flags);
+        CGEventSetFlags(up, flags);
+        CGEventPost(kCGHIDEventTap, down);
+        usleep(10000);
+        CGEventPost(kCGHIDEventTap, up);
+    }
+    if (down) CFRelease(down);
+    if (up) CFRelease(up);
 }

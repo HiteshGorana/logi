@@ -39,4 +39,7 @@ void inject_action(action_kind_t action);
 /* Run a shell command asynchronously via /bin/sh -c (non-blocking, double-forked). */
 void inject_shell_command(const char *cmd);
 
+/* Synthesize a custom keyboard shortcut (e.g. "cmd+shift+4", "ctrl+opt+left"). */
+void inject_shortcut(const char *spec);
+
 #endif /* INJECT_H */

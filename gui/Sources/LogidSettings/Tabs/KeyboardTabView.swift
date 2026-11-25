@@ -33,6 +33,8 @@ struct KeyboardTabView: View {
     @ObservedObject var store: ConfigStore
     @State private var selectedKeyID: String = "mic_mute"
     @State private var hoveredMenu: Bool = false
+    @State private var isRecordingShortcut: Bool = false
+    @State private var shortcutMonitor: Any? = nil
     @FocusState private var keyMapFocused: Bool
 
     private var isConnected: Bool {
@@ -53,13 +55,16 @@ struct KeyboardTabView: View {
         guard let val = store.config.mxKeysRemap[keyID], !val.isEmpty, val != "none" else {
             return "native"
         }
-        return val.hasPrefix("exec:") ? "exec" : val
+        if val.hasPrefix("exec:") { return "exec" }
+        if val.hasPrefix("shortcut:") { return "shortcut" }
+        return val
     }
 
     private func actionSymbol(for mode: String) -> String {
         switch mode {
         case "native": return "keyboard"
         case "exec": return "terminal"
+        case "shortcut": return "command"
         case "launchpad": return "square.grid.3x3"
         case "mission_control": return "squares.leading.rectangle"
         case "app_expose": return "rectangle.3.group"
@@ -82,6 +87,10 @@ struct KeyboardTabView: View {
         switch mode {
         case "native": return "Native function"
         case "exec": return "Run Shell Command"
+        case "shortcut":
+            let raw = store.config.mxKeysRemap[keyID] ?? ""
+            let spec = raw.hasPrefix("shortcut:") ? String(raw.dropFirst(9)) : raw
+            return spec.isEmpty ? "Keyboard Shortcut" : spec
         default: return ActionCatalog.all.first(where: { $0.id == mode })?.label ?? mode
         }
     }
@@ -255,6 +264,11 @@ struct KeyboardTabView: View {
                                     if !cur.hasPrefix("exec:") {
                                         store.config.mxKeysRemap[sel.id] = "exec:open -a Terminal"
                                     }
+                                } else if newMode == "shortcut" {
+                                    let cur = store.config.mxKeysRemap[sel.id] ?? ""
+                                    if !cur.hasPrefix("shortcut:") {
+                                        store.config.mxKeysRemap[sel.id] = "shortcut:cmd+shift+4"
+                                    }
                                 } else {
                                     store.config.mxKeysRemap[sel.id] = newMode
                                 }
@@ -300,6 +314,33 @@ struct KeyboardTabView: View {
                                     .font(.system(.caption, design: .monospaced))
                                     .textFieldStyle(.roundedBorder)
                             }
+                        } else if mode == "shortcut" {
+                            let scBinding = Binding<String>(
+                                get: {
+                                    let v = store.config.mxKeysRemap[sel.id] ?? ""
+                                    return v.hasPrefix("shortcut:") ? String(v.dropFirst(9)) : v
+                                },
+                                set: { store.config.mxKeysRemap[sel.id] = "shortcut:\($0)" }
+                            )
+                            HStack(spacing: 8) {
+                                Image(systemName: "command")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextField("Shortcut (e.g. cmd+shift+4)", text: scBinding)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textFieldStyle(.roundedBorder)
+                                Button(isRecordingShortcut ? "Press keys… (Esc)" : "Record") {
+                                    if isRecordingShortcut {
+                                        stopRecordingShortcut()
+                                    } else {
+                                        startRecordingShortcut(for: sel.id)
+                                    }
+                                }
+                                .controlSize(.small)
+                                .buttonStyle(.bordered)
+                                .tint(isRecordingShortcut ? .red : .accentColor)
+                            }
+                            .onDisappear { stopRecordingShortcut() }
                         }
                     }
 
@@ -540,6 +581,12 @@ struct KeyboardTabView: View {
                     else { Text("Launchpad") }
                 }
                 Button {
+                    selection.wrappedValue = "shortcut"
+                } label: {
+                    if mode == "shortcut" { Label("Keyboard Shortcut…", systemImage: "checkmark") }
+                    else { Text("Keyboard Shortcut…") }
+                }
+                Button {
                     selection.wrappedValue = "exec"
                 } label: {
                     if mode == "exec" { Label("Run Shell Command…", systemImage: "checkmark") }
@@ -563,6 +610,51 @@ struct KeyboardTabView: View {
             .menuIndicator(.hidden)
         }
         .onHover { hoveredMenu = $0 }
+    }
+
+    private func stopRecordingShortcut() {
+        if let m = shortcutMonitor {
+            NSEvent.removeMonitor(m)
+            shortcutMonitor = nil
+        }
+        isRecordingShortcut = false
+    }
+
+    private func startRecordingShortcut(for keyID: String) {
+        stopRecordingShortcut()
+        isRecordingShortcut = true
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 { // Escape cancels
+                stopRecordingShortcut()
+                return nil
+            }
+            var parts: [String] = []
+            let flags = event.modifierFlags
+            if flags.contains(.control) { parts.append("ctrl") }
+            if flags.contains(.option)  { parts.append("opt") }
+            if flags.contains(.command) { parts.append("cmd") }
+            if flags.contains(.shift)   { parts.append("shift") }
+
+            let keyName: String
+            switch event.keyCode {
+            case 36: keyName = "return"
+            case 48: keyName = "tab"
+            case 49: keyName = "space"
+            case 51: keyName = "delete"
+            case 123: keyName = "left"
+            case 124: keyName = "right"
+            case 125: keyName = "down"
+            case 126: keyName = "up"
+            default:
+                let ch = (event.charactersIgnoringModifiers ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !ch.isEmpty else { return nil }
+                keyName = ch
+            }
+            parts.append(keyName)
+            store.config.mxKeysRemap[keyID] = "shortcut:\(parts.joined(separator: "+"))"
+            stopRecordingShortcut()
+            return nil
+        }
     }
 
     private func disableKeyChip(_ label: String, mask: Int) -> some View {

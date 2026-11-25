@@ -128,6 +128,9 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
                 if (strncasecmp(act, "exec:", 5) == 0) {
                     log_info("fkey", "F%d -> exec %s", fidx + 1, act + 5);
                     inject_shell_command(act + 5);
+                } else if (strncasecmp(act, "shortcut:", 9) == 0) {
+                    log_info("fkey", "F%d -> shortcut %s", fidx + 1, act + 9);
+                    inject_shortcut(act + 9);
                 } else {
                     action_kind_t ak = action_parse(act);
                     if (ak != ACTION_NONE) {
@@ -441,7 +444,7 @@ static int daemon_reload(const char *cfg_path) {
     g_tiling_gap = cfg.tiling_gap;
     memcpy(g_tile_shortcuts, cfg.tile_shortcuts, sizeof(g_tile_shortcuts));
     memset(g_fkey_remaps, 0, sizeof(g_fkey_remaps));
-    if (cfg.fn_lock) {
+    {
         static const char *fkey_names[12] = {
             "brightness_down", "brightness_up", "backlight_down", "backlight_up",
             "dictation", "emoji", "mic_mute", "prev_track",
