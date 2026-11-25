@@ -57,9 +57,11 @@ struct BatteryStatusBadge: View {
     var body: some View {
         if let bat = level {
             let hasReading = bat > 0
-            let isLow = !charging && hasReading && bat <= 20
+            let isCritical = !charging && hasReading && bat < 10
+            let isLow = !charging && hasReading && bat < 20
+            let tintColor: Color = charging ? .green : (isCritical ? .red : (isLow ? .orange : .secondary))
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Image(systemName: charging ? "battery.100.bolt" : (isLow ? "battery.25" : "battery.75"))
+                Image(systemName: charging ? "battery.100.bolt" : (isCritical ? "battery.0" : (isLow ? "battery.25" : "battery.75")))
                     .font(.callout)
                 if charging {
                     Text(hasReading ? "\(bat)% · Charging" : "Charging")
@@ -76,7 +78,7 @@ struct BatteryStatusBadge: View {
                         .font(.callout)
                 }
             }
-            .foregroundStyle(charging ? Color.green : (isLow ? Color.red : Color.secondary))
+            .foregroundStyle(tintColor)
         }
     }
 }
@@ -90,6 +92,7 @@ struct DeviceHeaderCard: View {
     let battery: Int?
     let charging: Bool
     var checking: Bool = false
+    var onRescan: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 12) {
@@ -126,6 +129,22 @@ struct DeviceHeaderCard: View {
             }
             Spacer()
             BatteryStatusBadge(level: battery, charging: charging)
+            if let onRescan {
+                Button {
+                    onRescan()
+                } label: {
+                    HStack(spacing: 4) {
+                        if checking {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.7)
+                        }
+                        Text("Rescan")
+                    }
+                }
+                .controlSize(.small)
+                .disabled(checking)
+            }
         }
         .padding(.vertical, 2)
     }

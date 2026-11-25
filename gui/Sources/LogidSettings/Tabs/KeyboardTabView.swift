@@ -4,34 +4,36 @@ struct MXKeySpec: Identifiable {
     let id: String          // config key in [mx_keys_remap]
     let shortLabel: String  // compact keycap label
     let title: String       // full UI name
+    let defaultAction: String
+    let defaultSymbol: String
     let isNumpad: Bool
 }
 
 private let mxKeysTopRow: [MXKeySpec] = [
-    MXKeySpec(id: "brightness_down", shortLabel: "F1",  title: "Brightness Down Key", isNumpad: false),
-    MXKeySpec(id: "brightness_up",   shortLabel: "F2",  title: "Brightness Up Key",   isNumpad: false),
-    MXKeySpec(id: "backlight_down",  shortLabel: "F3",  title: "Backlight Down Key",  isNumpad: false),
-    MXKeySpec(id: "backlight_up",    shortLabel: "F4",  title: "Backlight Up Key",    isNumpad: false),
-    MXKeySpec(id: "dictation",       shortLabel: "F5",  title: "Dictation Key",       isNumpad: false),
-    MXKeySpec(id: "emoji",           shortLabel: "F6",  title: "Emoji Key",           isNumpad: false),
-    MXKeySpec(id: "mic_mute",        shortLabel: "F7",  title: "Mic Mute Key",        isNumpad: false),
-    MXKeySpec(id: "prev_track",      shortLabel: "F8",  title: "Previous Track Key",  isNumpad: false),
-    MXKeySpec(id: "play_pause",      shortLabel: "F9",  title: "Play/Pause Key",      isNumpad: false),
-    MXKeySpec(id: "next_track",      shortLabel: "F10", title: "Next Track Key",      isNumpad: false),
-    MXKeySpec(id: "mute",            shortLabel: "F11", title: "Mute Key",            isNumpad: false),
-    MXKeySpec(id: "volume_down",     shortLabel: "F12", title: "Volume Down Key",     isNumpad: false),
-    MXKeySpec(id: "volume_up",       shortLabel: "Vol+",title: "Volume Up Key",       isNumpad: false),
-    MXKeySpec(id: "calculator",      shortLabel: "Calc",title: "Calculator Key",      isNumpad: true),
-    MXKeySpec(id: "screen_capture",  shortLabel: "Cap", title: "Screen Capture Key",  isNumpad: true),
-    MXKeySpec(id: "look_up",         shortLabel: "Find",title: "Look Up Key",         isNumpad: true),
-    MXKeySpec(id: "lock",            shortLabel: "Lock",title: "Lock Key",            isNumpad: true),
+    MXKeySpec(id: "brightness_down", shortLabel: "F1",  title: "Brightness Down Key", defaultAction: "Brightness Down", defaultSymbol: "sun.min", isNumpad: false),
+    MXKeySpec(id: "brightness_up",   shortLabel: "F2",  title: "Brightness Up Key",   defaultAction: "Brightness Up",   defaultSymbol: "sun.max", isNumpad: false),
+    MXKeySpec(id: "backlight_down",  shortLabel: "F3",  title: "Backlight Down Key",  defaultAction: "Backlight Down",  defaultSymbol: "light.min", isNumpad: false),
+    MXKeySpec(id: "backlight_up",    shortLabel: "F4",  title: "Backlight Up Key",    defaultAction: "Backlight Up",    defaultSymbol: "light.max", isNumpad: false),
+    MXKeySpec(id: "dictation",       shortLabel: "F5",  title: "Dictation Key",       defaultAction: "Dictation",       defaultSymbol: "mic", isNumpad: false),
+    MXKeySpec(id: "emoji",           shortLabel: "F6",  title: "Emoji Key",           defaultAction: "Emoji Picker",    defaultSymbol: "face.smiling", isNumpad: false),
+    MXKeySpec(id: "mic_mute",        shortLabel: "F7",  title: "Mic Mute Key",        defaultAction: "Mute Microphone", defaultSymbol: "mic.slash", isNumpad: false),
+    MXKeySpec(id: "prev_track",      shortLabel: "F8",  title: "Previous Track Key",  defaultAction: "Previous Track",  defaultSymbol: "backward.end", isNumpad: false),
+    MXKeySpec(id: "play_pause",      shortLabel: "F9",  title: "Play/Pause Key",      defaultAction: "Play / Pause",    defaultSymbol: "playpause", isNumpad: false),
+    MXKeySpec(id: "next_track",      shortLabel: "F10", title: "Next Track Key",      defaultAction: "Next Track",      defaultSymbol: "forward.end", isNumpad: false),
+    MXKeySpec(id: "mute",            shortLabel: "F11", title: "Mute Key",            defaultAction: "Mute Audio",      defaultSymbol: "speaker.slash", isNumpad: false),
+    MXKeySpec(id: "volume_down",     shortLabel: "F12", title: "Volume Down Key",     defaultAction: "Volume Down",     defaultSymbol: "speaker.wave.1", isNumpad: false),
+    MXKeySpec(id: "volume_up",       shortLabel: "Vol+",title: "Volume Up Key",       defaultAction: "Volume Up",       defaultSymbol: "speaker.wave.3", isNumpad: false),
+    MXKeySpec(id: "calculator",      shortLabel: "Calc",title: "Calculator Key",      defaultAction: "Calculator",      defaultSymbol: "plus.forwardslash.minus", isNumpad: true),
+    MXKeySpec(id: "screen_capture",  shortLabel: "Cap", title: "Screen Capture Key",  defaultAction: "Screen Capture",  defaultSymbol: "camera.viewfinder", isNumpad: true),
+    MXKeySpec(id: "look_up",         shortLabel: "Find",title: "Look Up Key",         defaultAction: "Look Up",         defaultSymbol: "magnifyingglass", isNumpad: true),
+    MXKeySpec(id: "lock",            shortLabel: "Lock",title: "Lock Key",            defaultAction: "Lock Screen",     defaultSymbol: "lock", isNumpad: true),
 ]
 
 struct KeyboardTabView: View {
     @ObservedObject var store: ConfigStore
     @State private var selectedKeyID: String = "mic_mute"
-    @State private var isScanning: Bool = false
     @State private var hoveredMenu: Bool = false
+    @FocusState private var keyMapFocused: Bool
 
     private var isConnected: Bool {
         !store.live.keyboardName.isEmpty && store.live.keyboardName != "No keyboard detected"
@@ -86,35 +88,43 @@ struct KeyboardTabView: View {
 
     private func keyCap(_ key: MXKeySpec) -> some View {
         let isSelected = selectedKeyID == key.id
-        let isCustomized = actionMode(for: key.id) != "native"
+        let mode = actionMode(for: key.id)
+        let isCustomized = mode != "native"
+        let capSymbol = isCustomized ? actionSymbol(for: mode) : key.defaultSymbol
         return Button {
+            keyMapFocused = true
             withAnimation(.easeInOut(duration: 0.12)) {
                 selectedKeyID = key.id
             }
         } label: {
             ZStack(alignment: .topTrailing) {
-                Text(key.shortLabel)
-                    .font(.system(size: 8.5, weight: isSelected ? .bold : .medium, design: .rounded))
-                    .foregroundStyle(isSelected ? .white : .primary)
-                    .lineLimit(1)
-                    .frame(width: 26, height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                            .fill(isSelected ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                            .stroke(
-                                isSelected ? Color.accentColor : Color.primary.opacity(0.14),
-                                lineWidth: isSelected ? 1.2 : 0.75
-                            )
-                    )
-                    .shadow(color: .black.opacity(isSelected ? 0.18 : 0.05), radius: isSelected ? 2 : 0.5, y: 1)
+                VStack(spacing: 1.5) {
+                    Image(systemName: capSymbol)
+                        .font(.system(size: 9.5, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? .white : (isCustomized ? Color.accentColor : .primary))
+                    Text(key.shortLabel)
+                        .font(.system(size: 6.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                        .foregroundStyle(isSelected ? .white.opacity(0.9) : .secondary)
+                        .lineLimit(1)
+                }
+                .frame(width: 28, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .fill(isSelected ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .stroke(
+                            isSelected ? Color.accentColor : Color.primary.opacity(0.14),
+                            lineWidth: isSelected ? 1.2 : 0.75
+                        )
+                )
+                .shadow(color: .black.opacity(isSelected ? 0.18 : 0.05), radius: isSelected ? 2 : 0.5, y: 1)
 
                 if isCustomized && !isSelected {
                     Circle()
                         .fill(Color.accentColor)
-                        .frame(width: 5, height: 5)
+                        .frame(width: 4.5, height: 4.5)
                         .padding(2.5)
                 }
             }
@@ -127,7 +137,7 @@ struct KeyboardTabView: View {
         Text(label)
             .font(.system(size: 7.5, weight: .medium, design: .rounded))
             .foregroundStyle(.tertiary)
-            .frame(width: width, height: 26)
+            .frame(width: width, height: 30)
             .background(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(Color.primary.opacity(0.035))
@@ -139,11 +149,20 @@ struct KeyboardTabView: View {
             .help(tooltip)
     }
 
+    private func moveSelection(by delta: Int) {
+        guard let idx = mxKeysTopRow.firstIndex(where: { $0.id == selectedKeyID }) else { return }
+        let next = (idx + delta + mxKeysTopRow.count) % mxKeysTopRow.count
+        withAnimation(.easeInOut(duration: 0.12)) {
+            selectedKeyID = mxKeysTopRow[next].id
+        }
+    }
+
     private var customizedKeys: [MXKeySpec] {
         mxKeysTopRow.filter { actionMode(for: $0.id) != "native" }
     }
 
     var body: some View {
+        ScrollViewReader { scrollProxy in
         Form {
             // MARK: Connected Keyboard
             Section {
@@ -155,7 +174,8 @@ struct KeyboardTabView: View {
                     connected: isConnected,
                     battery: store.live.keyboardBattery,
                     charging: store.live.keyboardCharging,
-                    checking: store.isProbingDevices
+                    checking: store.isProbingDevices,
+                    onRescan: { store.refreshLive() }
                 )
             } header: {
                 Text("CONNECTED KEYBOARD")
@@ -171,15 +191,15 @@ struct KeyboardTabView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     // MX Keys Top-Row Key Map
                     HStack(spacing: 2.5) {
-                        staticKeyCap("Esc", width: 22, tooltip: "Esc — not programmable")
+                        staticKeyCap("Esc", width: 22, tooltip: "Not programmable")
                         ForEach(mxKeysTopRow.filter { !$0.isNumpad }) { key in
                             keyCap(key)
                         }
                         Spacer().frame(width: 4)
                         HStack(spacing: 2) {
-                            staticKeyCap("1", width: 15, tooltip: "Easy-Switch 1 — not programmable")
-                            staticKeyCap("2", width: 15, tooltip: "Easy-Switch 2 — not programmable")
-                            staticKeyCap("3", width: 15, tooltip: "Easy-Switch 3 — not programmable")
+                            staticKeyCap("1", width: 15, tooltip: "Not programmable")
+                            staticKeyCap("2", width: 15, tooltip: "Not programmable")
+                            staticKeyCap("3", width: 15, tooltip: "Not programmable")
                         }
                         Spacer().frame(width: 4)
                         ForEach(mxKeysTopRow.filter { $0.isNumpad }) { key in
@@ -194,8 +214,32 @@ struct KeyboardTabView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .stroke(Color.primary.opacity(0.09), lineWidth: 0.75)
+                            .stroke(keyMapFocused ? Color.accentColor.opacity(0.7) : Color.primary.opacity(0.09), lineWidth: keyMapFocused ? 1.5 : 0.75)
                     )
+                    .focusable()
+                    .focused($keyMapFocused)
+                    .onMoveCommand { direction in
+                        switch direction {
+                        case .left: moveSelection(by: -1)
+                        case .right: moveSelection(by: 1)
+                        default: break
+                        }
+                    }
+
+                    HStack(spacing: 12) {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 5, height: 5)
+                            Text("customized")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("Use ← / → to navigate keys")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
 
                     // Selected Key Inspector
                     if let sel = mxKeysTopRow.first(where: { $0.id == selectedKeyID }) {
@@ -225,14 +269,14 @@ struct KeyboardTabView: View {
                                     if isCustom {
                                         Button("Reset key") {
                                             withAnimation(.easeInOut(duration: 0.14)) {
-                                                store.config.mxKeysRemap.removeValue(forKey: sel.id)
+                                                _ = store.config.mxKeysRemap.removeValue(forKey: sel.id)
                                             }
                                         }
                                         .buttonStyle(.link)
                                         .font(.system(size: 12))
                                     }
                                 }
-                                Text("\(sel.shortLabel) · \(sel.isNumpad ? "Numpad top utility row" : "Main function row")")
+                                Text("Default: \(sel.defaultAction) · \(sel.shortLabel)")
                                     .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
                             }
@@ -269,17 +313,20 @@ struct KeyboardTabView: View {
                             ForEach(customizedKeys) { key in
                                 HStack(spacing: 4) {
                                     Button {
-                                        selectedKeyID = key.id
+                                        withAnimation(.easeInOut(duration: 0.12)) {
+                                            selectedKeyID = key.id
+                                        }
                                     } label: {
                                         Text("\(key.shortLabel) → \(actionSummary(for: key.id))")
                                             .font(.caption2)
                                             .foregroundStyle(Color.accentColor)
                                     }
                                     .buttonStyle(.plain)
+                                    .help("Select \(key.title) (\(actionSummary(for: key.id)))")
 
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.14)) {
-                                            store.config.mxKeysRemap.removeValue(forKey: key.id)
+                                            _ = store.config.mxKeysRemap.removeValue(forKey: key.id)
                                         }
                                     } label: {
                                         Image(systemName: "xmark")
@@ -293,7 +340,18 @@ struct KeyboardTabView: View {
                                 .padding(.vertical, 3)
                                 .background(Color.accentColor.opacity(0.10), in: Capsule())
                             }
+                            Spacer()
+                            if customizedKeys.count >= 2 {
+                                Button("Reset all") {
+                                    withAnimation(.easeInOut(duration: 0.14)) {
+                                        store.config.mxKeysRemap.removeAll()
+                                    }
+                                }
+                                .buttonStyle(.link)
+                                .font(.caption2)
+                            }
                         }
+                        .id("customized-chips")
                     }
                 }
                 .padding(.vertical, 2)
@@ -305,9 +363,14 @@ struct KeyboardTabView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     if !customizedKeys.isEmpty {
-                        Text("\(customizedKeys.count) customized")
-                            .font(.caption)
-                            .foregroundStyle(Color.accentColor)
+                        Button("\(customizedKeys.count) customized") {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                scrollProxy.scrollTo("customized-chips", anchor: .center)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
                     }
                 }
             }
@@ -340,28 +403,40 @@ struct KeyboardTabView: View {
                     }
                     Spacer()
                     HStack(alignment: .center, spacing: 10) {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 3) {
                             Slider(
                                 value: Binding(
                                     get: { Double(store.config.backlightLevel) },
                                     set: { store.config.backlightLevel = Int($0.rounded()) }
                                 ),
-                                in: 0...7
+                                in: 0...7,
+                                step: 1
                             )
-                            HStack {
-                                Text("0")
-                                Spacer()
-                                Text("7")
+                            HStack(spacing: 0) {
+                                ForEach(0...7, id: \.self) { tick in
+                                    Rectangle()
+                                        .fill(Color.secondary.opacity(tick == store.config.backlightLevel ? 0.85 : 0.35))
+                                        .frame(width: 1, height: tick == 0 || tick == 7 ? 5 : 3.5)
+                                    if tick < 7 { Spacer(minLength: 0) }
+                                }
                             }
-                            .font(.system(size: 10.5).monospacedDigit())
+                            .padding(.horizontal, 7)
+                            HStack {
+                                Text("Min (0)")
+                                Spacer()
+                                Text("Max (7)")
+                            }
+                            .font(.system(size: 10).monospacedDigit())
                             .foregroundStyle(.secondary)
                         }
-                        .frame(width: 170)
+                        .frame(width: 210)
 
-                        Text("\(store.config.backlightLevel) / 7")
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.primary)
-                            .frame(width: 40, alignment: .trailing)
+                        Stepper(value: $store.config.backlightLevel, in: 0...7) {
+                            Text("\(store.config.backlightLevel) / 7")
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.primary)
+                                .frame(width: 38, alignment: .trailing)
+                        }
                     }
                 }
                 .padding(.vertical, 2)
@@ -418,6 +493,7 @@ struct KeyboardTabView: View {
             }
         }
         .formStyle(.grouped)
+        }
     }
 
     private func keyActionPillMenu(mode: String, summary: String, selection: Binding<String>) -> some View {
