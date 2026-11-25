@@ -15,7 +15,6 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
     case blur
     case spotlight
     case crop
-    case ocrCopy
 
     var id: String { rawValue }
 
@@ -33,7 +32,6 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .blur: return "Blur"
         case .spotlight: return "Spotlight"
         case .crop: return "Crop"
-        case .ocrCopy: return "OCR"
         }
     }
 
@@ -51,7 +49,6 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .blur: return "checkerboard.rectangle"
         case .spotlight: return "sun.max"
         case .crop: return "crop"
-        case .ocrCopy: return "text.viewfinder"
         }
     }
 
@@ -69,7 +66,6 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .blur: return "B"
         case .spotlight: return "S"
         case .crop: return "C"
-        case .ocrCopy: return "X"
         }
     }
 
@@ -77,7 +73,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         [.select],
         [.arrow, .line, .rectangle, .ellipse],
         [.freehand, .highlighter, .text, .step],
-        [.blur, .spotlight, .crop, .ocrCopy]
+        [.blur, .spotlight, .crop]
     ]
 }
 

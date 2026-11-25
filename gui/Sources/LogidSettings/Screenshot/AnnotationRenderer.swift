@@ -433,8 +433,6 @@ enum AnnotationRenderer {
         }
     }
 
-    // MARK: - Vision OCR (Smart Redact + Copy Text Region)
-
     static func detectSensitiveRegions(in image: NSImage) -> [CGRect] {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
         let request = VNRecognizeTextRequest()
@@ -444,10 +442,10 @@ enum AnnotationRenderer {
         try? handler.perform([request])
 
         let patterns = [
-            #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#,                 // Email
-            #"(?:/Users/|/home/|/var/|~/)[A-Za-z0-9._/\-]+"#,                   // File paths
-            #"\b(?:\d{1,3}\.){3}\d{1,3}\b"#,                                    // IPv4
-            #"\b(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_\-]{12,})\b"# // Tokens
+            #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#,
+            #"(?:/Users/|/home/|/var/|~/)[A-Za-z0-9._/\-]+"#,
+            #"\b(?:\d{1,3}\.){3}\d{1,3}\b"#,
+            #"\b(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_\-]{12,})\b"#
         ]
         let regexes = patterns.compactMap { try? NSRegularExpression(pattern: $0) }
         var rects: [CGRect] = []
@@ -463,7 +461,6 @@ enum AnnotationRenderer {
                 for match in rx.matches(in: str, range: fullRange) {
                     if let swiftRange = Range(match.range, in: str),
                        let box = try? top.boundingBox(for: swiftRange)?.boundingBox {
-                        // Vision boundingBox is normalized bottom-left origin -> convert to top-left logical
                         let r = CGRect(
                             x: box.minX * w - 4,
                             y: (1.0 - box.maxY) * h - 3,
@@ -476,23 +473,5 @@ enum AnnotationRenderer {
             }
         }
         return rects
-    }
-
-    static func recognizeText(in image: NSImage, logicalRegion: CGRect?) -> String {
-        let targetImg: NSImage
-        if let reg = logicalRegion, reg.width > 8, reg.height > 8,
-           let cropped = cropImage(image, to: reg) {
-            targetImg = cropped
-        } else {
-            targetImg = image
-        }
-        guard let cg = targetImg.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return "" }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        try? handler.perform([request])
-        return (request.results ?? [])
-            .compactMap { $0.topCandidates(1).first?.string }
-            .joined(separator: "\n")
     }
 }

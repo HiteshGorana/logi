@@ -86,7 +86,6 @@ struct ScreenshotEditorView: View {
     @State private var cursorImgPoint: CGPoint? = nil
     @State private var cropRect: CGRect? = nil
     @State private var cropAspect: CropAspect = .free
-    @State private var ocrRect: CGRect? = nil
 
     // Popovers & Alerts
     @State private var showLayersPopover: Bool = false
@@ -95,28 +94,74 @@ struct ScreenshotEditorView: View {
     @State private var showDiscardConfirm: Bool = false
     @State private var pendingActionAfterDiscard: (() -> Void)? = nil
 
+    // Hover & full-screen chrome state
+    @State private var hoveredTool: AnnotationTool? = nil
+    @State private var hoveredStyle: StrokeStyleKind? = nil
+    @State private var hoveredSwatch: String? = nil
+    @State private var isFullScreen: Bool = false
+    @State private var showChromeInFullScreen: Bool = true
+    @State private var chromeHideTask: DispatchWorkItem? = nil
+
+    private var chromeVisible: Bool {
+        !isFullScreen || showChromeInFullScreen
+    }
+
+    private var shouldShowStyleBar: Bool {
+        store.activeTool != .select || store.selectedAnnotation != nil
+    }
+
+    private var workspaceBackground: Color {
+        scheme == .dark ? Color(white: 0.11) : Color(white: 0.16)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            topToolbar
-            Divider()
-            contextualStyleBar
-            Divider()
+        ZStack {
+            workspaceBackground
+                .ignoresSafeArea()
+
             canvasArea
-            Divider()
-            statusFooter
+
+            VStack(spacing: 10) {
+                topToolbar
+                if shouldShowStyleBar {
+                    contextualStyleBar
+                }
+                Spacer()
+            }
+            .opacity(chromeVisible ? 1 : 0)
+            .allowsHitTesting(chromeVisible)
+
+            VStack {
+                Spacer()
+                statusFooter
+            }
+            .opacity(chromeVisible ? 1 : 0)
+            .allowsHitTesting(chromeVisible)
         }
         .frame(minWidth: 940, minHeight: 600)
-        .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.20))
-        .navigationTitle(store.isDirty ? "• Logid-C Screenshot" : "Logid-C Screenshot")
+        .navigationTitle(store.isDirty ? "•" : "")
+        .onContinuousHover { phase in
+            if case .active = phase, isFullScreen {
+                revealFullScreenChrome()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
+            isFullScreen = true
+            revealFullScreenChrome()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+            isFullScreen = false
+            showChromeInFullScreen = true
+        }
         .overlay(alignment: .bottom) {
             if let msg = statusMessage {
                 Text(msg)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
-                    .background(Capsule().fill(Color.black.opacity(0.84)))
-                    .padding(.bottom, 34)
+                    .background(Capsule().fill(Color.black.opacity(0.78)))
+                    .padding(.bottom, 40)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
         }
@@ -145,6 +190,11 @@ struct ScreenshotEditorView: View {
                 widthFieldText = "\(Int(newVal.rounded()))"
             }
         }
+        .onChange(of: widthFieldFocused) { focused in
+            if !focused {
+                commitWidthField()
+            }
+        }
         .onAppear {
             widthFieldFocused = false
             widthFieldText = "\(Int(store.strokeWidth.rounded()))"
@@ -153,103 +203,76 @@ struct ScreenshotEditorView: View {
         .onDisappear { removeKeyMonitor() }
     }
 
-    // MARK: - Top Toolbar (dividers between tool groups; undo/redo next to tools; Save only filled button)
+    private func commitWidthField() {
+        if let v = Double(widthFieldText) {
+            store.setStrokeWidth(CGFloat(v))
+        }
+        widthFieldText = "\(Int(store.strokeWidth.rounded()))"
+    }
+
+    private func revealFullScreenChrome() {
+        chromeHideTask?.cancel()
+        if !showChromeInFullScreen {
+            if reduceMotion { showChromeInFullScreen = true }
+            else { withAnimation(.easeOut(duration: 0.15)) { showChromeInFullScreen = true } }
+        }
+        let task = DispatchWorkItem {
+            if isFullScreen {
+                if reduceMotion { showChromeInFullScreen = false }
+                else { withAnimation(.easeIn(duration: 0.25)) { showChromeInFullScreen = false } }
+            }
+        }
+        chromeHideTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: task)
+    }
+
+    // MARK: - Unified Borderless Toolbar (8pt group gaps, no card/borders, Save+chevron single accent pill)
 
     private var topToolbar: some View {
         HStack(spacing: 8) {
-            // Tool groups with dividers
-            HStack(spacing: 2) {
-                ForEach(Array(AnnotationTool.toolGroups.enumerated()), id: \.offset) { gIdx, group in
-                    if gIdx > 0 {
-                        Divider()
-                            .frame(height: 16)
-                            .padding(.horizontal, 3)
-                    }
-                    ForEach(group) { tool in
-                        let isSelected = store.activeTool == tool
-                        Button {
-                            store.activeTool = tool
-                            if tool != .crop { cropRect = nil }
-                            if tool != .ocrCopy { ocrRect = nil }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: tool.systemImage)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                if isSelected {
-                                    Text(tool.label)
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-                            }
-                            .frame(minWidth: isSelected ? 64 : 28, maxHeight: 26)
-                            .padding(.horizontal, isSelected ? 8 : 0)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(isSelected ? Color.accentColor : Color.clear)
-                            )
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
-                            .contentShape(Rectangle())
+            // Tool groups separated by 8pt gaps (no card, no borders)
+            HStack(spacing: 8) {
+                ForEach(Array(AnnotationTool.toolGroups.enumerated()), id: \.offset) { _, group in
+                    HStack(spacing: 2) {
+                        ForEach(group) { tool in
+                            toolButton(tool)
                         }
-                        .buttonStyle(.plain)
-                        .help("\(tool.label) (\(tool.shortcutKey))")
-                        .accessibilityLabel("\(tool.label) tool, shortcut \(tool.shortcutKey)")
                     }
                 }
             }
-            .padding(3)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(DS.cardFill(for: scheme))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(DS.cardBorder(for: scheme), lineWidth: 1)
-                    )
-            )
 
-            // Undo / Redo directly next to tools
+            // Undo / Redo next to tools
             HStack(spacing: 2) {
                 Button { store.undo() } label: {
                     Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .frame(width: 26, height: 24)
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 28, height: 28)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(BorderlessHoverButtonStyle())
                 .disabled(!store.canUndo)
                 .help("Undo (⌘Z)")
                 .accessibilityLabel("Undo")
 
                 Button { store.redo() } label: {
                     Image(systemName: "arrow.uturn.forward")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .frame(width: 26, height: 24)
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 28, height: 28)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(BorderlessHoverButtonStyle())
                 .disabled(!store.canRedo)
                 .help("Redo (⇧⌘Z)")
                 .accessibilityLabel("Redo")
             }
 
-            Divider().frame(height: 18)
-
-            // Smart Redact, Beautify, Layers, Recents
-            HStack(spacing: 4) {
-                Button { runSmartRedact() } label: {
-                    Image(systemName: "wand.and.stars")
-                        .font(.system(size: 12.5))
-                        .frame(width: 26, height: 24)
-                }
-                .buttonStyle(.borderless)
-                .help("Smart Redact (OCR emails, paths, tokens, IPs)")
-                .accessibilityLabel("Smart Redact")
-
+            // Beautify, Layers, Recents
+            HStack(spacing: 2) {
                 Button { showBeautifyPopover.toggle() } label: {
                     Image(systemName: "sparkles.rectangle.stack")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(store.beautify.isEnabled ? Color.accentColor : Color.primary)
-                        .frame(width: 26, height: 24)
+                        .frame(width: 28, height: 28)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(BorderlessHoverButtonStyle())
                 .help("Beautify Export")
                 .accessibilityLabel("Beautify Export")
                 .popover(isPresented: $showBeautifyPopover, arrowEdge: .bottom) {
@@ -258,10 +281,10 @@ struct ScreenshotEditorView: View {
 
                 Button { showLayersPopover.toggle() } label: {
                     Image(systemName: "square.3.layers.3d")
-                        .font(.system(size: 12.5))
-                        .frame(width: 26, height: 24)
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 28, height: 28)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(BorderlessHoverButtonStyle())
                 .help("Layers (\(store.annotations.count))")
                 .accessibilityLabel("Layers")
                 .popover(isPresented: $showLayersPopover, arrowEdge: .bottom) {
@@ -279,18 +302,18 @@ struct ScreenshotEditorView: View {
                         }
                     } label: {
                         Image(systemName: "clock.arrow.circlepath")
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5, weight: .medium))
                     }
                     .menuStyle(.borderlessButton)
-                    .frame(width: 24)
+                    .frame(width: 28, height: 28)
                     .help("Recent Captures")
                     .accessibilityLabel("Recent Captures")
                 }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 8)
 
-            // Capture ▾, Copy, Share, Save (only filled button) + Export popover
+            // Capture ▾, Copy, Share (plain borderless); Save + chevron merged in one accent pill
             HStack(spacing: 6) {
                 Menu {
                     Button("Capture Region (⌘⇧X)") { requestRecapture(mode: .region, delay: 0) }
@@ -307,7 +330,7 @@ struct ScreenshotEditorView: View {
                 } primaryAction: {
                     requestRecapture(mode: .region, delay: 0)
                 }
-                .menuStyle(.borderedButton)
+                .menuStyle(.borderlessButton)
                 .fixedSize()
                 .help("Capture (⌘⇧X)")
 
@@ -315,44 +338,89 @@ struct ScreenshotEditorView: View {
                     Label("Copy", systemImage: "doc.on.doc")
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(BorderlessHoverButtonStyle())
                 .help("Copy to Clipboard (⌘C)")
 
                 Button { shareComposite() } label: {
                     Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 12))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .frame(width: 28, height: 28)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(BorderlessHoverButtonStyle())
                 .help("Share")
                 .accessibilityLabel("Share Screenshot")
 
+                // Save + chevron merged into a single accent pill, no divider
                 HStack(spacing: 0) {
                     Button { saveComposite() } label: {
                         Label("Save", systemImage: "square.and.arrow.down")
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
+                            .padding(.leading, 10)
+                            .padding(.trailing, 4)
+                            .frame(height: 28)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.plain)
                     .help("Save (⌘S)")
 
                     Button { showExportPopover.toggle() } label: {
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .frame(width: 20, height: 22)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .padding(.leading, 2)
+                            .padding(.trailing, 8)
+                            .frame(height: 28)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
                     .help("Export Options")
                     .accessibilityLabel("Export Options")
                     .popover(isPresented: $showExportPopover, arrowEdge: .bottom) {
                         exportPopover
                     }
                 }
+                .foregroundStyle(.white)
+                .background(Capsule().fill(Color.accentColor))
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(.ultraThinMaterial)
+    }
+
+    private func toolButton(_ tool: AnnotationTool) -> some View {
+        let isSelected = store.activeTool == tool
+        let isHovered = hoveredTool == tool
+        let bgFill: Color = isSelected
+            ? Color.accentColor
+            : (isHovered ? Color.primary.opacity(0.08) : Color.clear)
+        let fgColor: Color = isSelected ? .white : .primary.opacity(isHovered ? 1.0 : 0.86)
+
+        return Button {
+            store.activeTool = tool
+            if tool != .crop { cropRect = nil }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: tool.systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                if isSelected {
+                    Text(tool.label)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .frame(minWidth: isSelected ? 64 : 28, minHeight: 28, maxHeight: 28)
+            .padding(.horizontal, isSelected ? 9 : 0)
+            .background(Capsule().fill(bgFill))
+            .foregroundStyle(fgColor)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { over in hoveredTool = over ? tool : (hoveredTool == tool ? nil : hoveredTool) }
+        .help("\(tool.label) (\(tool.shortcutKey))")
+        .accessibilityLabel("\(tool.label) tool, shortcut \(tool.shortcutKey)")
     }
 
     // MARK: - Contextual Style Bar
@@ -365,7 +433,6 @@ struct ScreenshotEditorView: View {
         case step
         case blur
         case crop
-        case ocr
         case spotlight
     }
 
@@ -393,7 +460,6 @@ struct ScreenshotEditorView: View {
         case .step: return .step
         case .blur: return .blur
         case .crop: return .crop
-        case .ocrCopy: return .ocr
         case .spotlight: return .spotlight
         case .select: return .shape
         }
@@ -629,16 +695,6 @@ struct ScreenshotEditorView: View {
                             .foregroundStyle(DS.secondaryText(for: scheme))
                     }
 
-                case .ocr:
-                    Text("Drag over any region to copy text via OCR")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(DS.secondaryText(for: scheme))
-                    Button("Copy All Text") {
-                        copyOCRText(region: nil)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
                 case .spotlight:
                     Text("Drag to highlight a focus area and dim surroundings")
                         .font(.system(size: 11.5))
@@ -677,10 +733,12 @@ struct ScreenshotEditorView: View {
                     }.buttonStyle(.bordered).controlSize(.small).help("Delete (⌫)")
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .frame(height: 36)
         }
-        .background(Color(nsColor: .controlBackgroundColor).opacity(scheme == .dark ? 0.45 : 0.9))
+        .fixedSize(horizontal: true, vertical: false)
+        .background(Capsule().fill(.ultraThinMaterial))
+        .shadow(color: Color.black.opacity(0.22), radius: 12, y: 4)
     }
 
     // Equal round swatches + recent colors + eyedropper + round picker swatch
@@ -722,42 +780,46 @@ struct ScreenshotEditorView: View {
             .buttonStyle(.borderless)
             .help("Eyedropper")
 
-            // Round custom color picker swatch
+            // Plain color picker icon
             ZStack {
-                Circle()
-                    .fill(AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .red], center: .center))
-                    .frame(width: 16, height: 16)
-                    .overlay(Circle().stroke(Color.primary.opacity(0.22), lineWidth: 1))
+                Image(systemName: "paintpalette")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
                 ColorPicker("", selection: Binding(
                     get: { selectedColor.swiftUIColor },
                     set: { onPick(AnnotationColor(color: $0)) }
                 ), supportsOpacity: true)
                 .labelsHidden()
-                .frame(width: 16, height: 16)
+                .frame(width: 22, height: 22)
                 .opacity(0.02)
             }
-            .frame(width: 18, height: 18)
+            .frame(width: 22, height: 22)
             .help("Custom Color")
         }
     }
 
     private func colorDot(_ color: AnnotationColor, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let key = "\(color.r)-\(color.g)-\(color.b)"
+        let isHovered = hoveredSwatch == key
+        return Button(action: action) {
             Circle()
                 .fill(color.swiftUIColor)
-                .frame(width: 16, height: 16)
+                .frame(width: 15, height: 15)
                 .overlay(
                     Circle()
-                        .stroke(selected ? Color.accentColor : Color.primary.opacity(0.22), lineWidth: selected ? 2.2 : 1)
-                        .padding(selected ? -2 : 0)
+                        .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 2.0)
+                        .padding(-2.5)
                 )
+                .scaleEffect(isHovered && !reduceMotion ? 1.12 : 1.0)
         }
         .buttonStyle(.plain)
+        .onHover { over in hoveredSwatch = over ? key : (hoveredSwatch == key ? nil : hoveredSwatch) }
     }
 
-    // Width slider: fixed ~140pt track, blue fill, 1-24, inline "N px" field (never auto-focuses, commits on Return)
+    // Width slider: fixed ~140pt track, blue fill, 1-24, inline "N px" field (no outline, commits on Return/blur)
     private var widthSliderControl: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Text("Width")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(DS.secondaryText(for: scheme))
@@ -779,29 +841,21 @@ struct ScreenshotEditorView: View {
                 TextField("", text: $widthFieldText)
                     .focused($widthFieldFocused)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .multilineTextAlignment(.trailing)
                     .frame(width: 22)
                     .onSubmit {
-                        if let v = Double(widthFieldText) {
-                            store.setStrokeWidth(CGFloat(v))
-                        }
-                        widthFieldText = "\(Int(store.strokeWidth.rounded()))"
+                        commitWidthField()
                         widthFieldFocused = false
                     }
                 Text("px")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(DS.secondaryText(for: scheme))
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(DS.cardFill(for: scheme))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(widthFieldFocused ? Color.accentColor : DS.cardBorder(for: scheme), lineWidth: 1)
-                    )
+                Capsule().fill(Color.primary.opacity(widthFieldFocused ? 0.14 : 0.08))
             )
         }
     }
@@ -810,33 +864,35 @@ struct ScreenshotEditorView: View {
         HStack(spacing: 2) {
             ForEach(StrokeStyleKind.allCases) { style in
                 let isSelected = store.strokeStyle == style
+                let isHovered = hoveredStyle == style
                 Button { store.setStrokeStyle(style) } label: {
                     Canvas { ctx, size in
                         var p = Path()
-                        p.move(to: CGPoint(x: 4, y: size.height / 2))
-                        p.addLine(to: CGPoint(x: size.width - 4, y: size.height / 2))
+                        p.move(to: CGPoint(x: 5, y: size.height / 2))
+                        p.addLine(to: CGPoint(x: size.width - 5, y: size.height / 2))
                         let dash: [CGFloat]
                         switch style {
                         case .solid: dash = []
                         case .dashed: dash = [6, 4]
                         case .dotted: dash = [1.5, 3.5]
                         }
-                        ctx.stroke(p, with: .color(isSelected ? .white : .primary),
+                        ctx.stroke(p, with: .color(isSelected ? .white : .primary.opacity(0.85)),
                                    style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: dash))
                     }
                     .frame(width: 34, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(isSelected ? Color.accentColor : Color.clear))
+                    .background(
+                        Capsule().fill(
+                            isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                        )
+                    )
                 }
                 .buttonStyle(.plain)
+                .onHover { over in hoveredStyle = over ? style : (hoveredStyle == style ? nil : hoveredStyle) }
                 .help(style.label)
             }
         }
         .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(DS.cardFill(for: scheme))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(DS.cardBorder(for: scheme), lineWidth: 1))
-        )
+        .background(Capsule().fill(Color.primary.opacity(0.07)))
     }
 
     private var fillControl: some View {
@@ -879,10 +935,8 @@ struct ScreenshotEditorView: View {
                         panOffset: $panOffset,
                         cropRect: $cropRect,
                         cropAspect: cropAspect,
-                        ocrRect: $ocrRect,
                         cursorImgPoint: $cursorImgPoint,
-                        onEditText: { ann in beginTextEdit(ann) },
-                        onOCRComplete: { rect in copyOCRText(region: rect) }
+                        onEditText: { ann in beginTextEdit(ann) }
                     )
                     .frame(width: displaySize.width, height: displaySize.height)
                     .offset(panOffset)
@@ -947,15 +1001,15 @@ struct ScreenshotEditorView: View {
                 Button("Fit to Window") { zoomFactor = nil; panOffset = .zero }
             } label: {
                 Text(zoomLabel)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("Zoom (⌘+ / ⌘− / Pinch)")
         }
-        .padding(.horizontal, 12)
-        .frame(height: 26)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .padding(.horizontal, 14)
+        .frame(height: 28)
+        .background(.ultraThinMaterial)
     }
 
     // MARK: - Popovers (Beautify, Layers, Export)
@@ -1109,31 +1163,6 @@ struct ScreenshotEditorView: View {
     }
 
     // MARK: - Actions
-
-    private func runSmartRedact() {
-        let regions = AnnotationRenderer.detectSensitiveRegions(in: baseImage)
-        guard !regions.isEmpty else {
-            showToast("No sensitive text detected")
-            return
-        }
-        store.pushUndoSnapshot()
-        for r in regions {
-            let ann = Annotation(kind: .blur, rect: r, blurMode: store.blurMode, blurScale: store.blurScale)
-            store.annotations.append(ann)
-        }
-        showToast("Redacted \(regions.count) item\(regions.count == 1 ? "" : "s")")
-    }
-
-    private func copyOCRText(region: CGRect?) {
-        let text = AnnotationRenderer.recognizeText(in: baseImage, logicalRegion: region)
-        guard !text.isEmpty else {
-            showToast("No text recognized")
-            return
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        showToast("Copied Text (\(text.count) chars)")
-    }
 
     private func applyCrop(_ rect: CGRect) {
         guard let cropped = AnnotationRenderer.cropImage(baseImage, to: rect) else { return }
@@ -1340,7 +1369,6 @@ struct ScreenshotEditorView: View {
                         case "b": store.activeTool = .blur; return nil
                         case "c": store.activeTool = .crop; return nil
                         case "s": store.activeTool = .spotlight; return nil
-                        case "x": store.activeTool = .ocrCopy; return nil
                         default: break
                         }
                     }
@@ -1368,10 +1396,8 @@ private struct ScreenshotCanvasView: View {
     @Binding var panOffset: CGSize
     @Binding var cropRect: CGRect?
     let cropAspect: CropAspect
-    @Binding var ocrRect: CGRect?
     @Binding var cursorImgPoint: CGPoint?
     let onEditText: (Annotation) -> Void
-    let onOCRComplete: (CGRect) -> Void
 
     private enum DragMode {
         case none
@@ -1381,7 +1407,6 @@ private struct ScreenshotCanvasView: View {
         case rotating(id: UUID, center: CGPoint, startAngle: CGFloat, origRotation: CGFloat)
         case creating(id: UUID, startImg: CGPoint, rawPoints: [CGPoint])
         case cropping(startImg: CGPoint)
-        case ocrSelecting(startImg: CGPoint)
     }
 
     @State private var dragMode: DragMode = .none
@@ -1415,12 +1440,6 @@ private struct ScreenshotCanvasView: View {
                 if let crop = cropRect {
                     drawCropOverlay(crop, canvasSize: size, in: &context)
                 }
-
-                if let ocr = ocrRect {
-                    let scaled = CGRect(x: ocr.minX * scale, y: ocr.minY * scale, width: ocr.width * scale, height: ocr.height * scale)
-                    context.fill(Path(scaled), with: .color(Color.accentColor.opacity(0.15)))
-                    context.stroke(Path(scaled), with: .color(Color.accentColor), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                }
             }
             .allowsHitTesting(false)
 
@@ -1441,8 +1460,21 @@ private struct ScreenshotCanvasView: View {
             switch phase {
             case .active(let loc):
                 cursorImgPoint = CGPoint(x: loc.x / scale, y: loc.y / scale)
+                updateCursor(hovering: true)
             case .ended:
                 cursorImgPoint = nil
+                updateCursor(hovering: false)
+            }
+        }
+        .overlay {
+            if let pt = cursorImgPoint,
+               store.activeTool == .freehand || store.activeTool == .highlighter {
+                let d = max(6, (store.activeTool == .highlighter ? store.strokeWidth * 3.2 : store.strokeWidth) * scale)
+                Circle()
+                    .stroke(store.strokeColor.swiftUIColor.opacity(0.85), lineWidth: 1.25)
+                    .frame(width: d, height: d)
+                    .position(x: pt.x * scale, y: pt.y * scale)
+                    .allowsHitTesting(false)
             }
         }
         .gesture(
@@ -1526,13 +1558,6 @@ private struct ScreenshotCanvasView: View {
             return
         }
 
-        if store.activeTool == .ocrCopy {
-            store.select(nil)
-            ocrRect = CGRect(origin: pt, size: .zero)
-            dragMode = .ocrSelecting(startImg: pt)
-            return
-        }
-
         if store.selectedIDs.count == 1,
            let sel = store.selectedAnnotation,
            let handle = sel.hitTestHandle(pt, handleRadius: handleHitRadiusImg, rotateOffset: rotateHandleOffsetImg) {
@@ -1575,7 +1600,7 @@ private struct ScreenshotCanvasView: View {
         store.beginInteractiveEdit()
         let kind: AnnotationKind
         switch store.activeTool {
-        case .select, .crop, .ocrCopy: return
+        case .select, .crop: return
         case .arrow: kind = .arrow
         case .rectangle: kind = .rectangle
         case .ellipse: kind = .ellipse
@@ -1662,12 +1687,6 @@ private struct ScreenshotCanvasView: View {
             let minX = cx >= startImg.x ? startImg.x : startImg.x - w
             let minY = cy >= startImg.y ? startImg.y : startImg.y - h
             cropRect = CGRect(x: max(0, minX), y: max(0, minY), width: w, height: h)
-
-        case .ocrSelecting(let startImg):
-            ocrRect = CGRect(
-                x: min(startImg.x, pt.x), y: min(startImg.y, pt.y),
-                width: abs(pt.x - startImg.x), height: abs(pt.y - startImg.y)
-            )
 
         case .moving(let origRects, let startImg):
             let dx = pt.x - startImg.x
@@ -1759,12 +1778,6 @@ private struct ScreenshotCanvasView: View {
     }
 
     private func endDrag() {
-        if case .ocrSelecting = dragMode, let r = ocrRect {
-            ocrRect = nil
-            if r.width > 8 && r.height > 8 {
-                onOCRComplete(r)
-            }
-        }
         if case .creating(let id, _, _) = dragMode,
            let idx = store.annotations.firstIndex(where: { $0.id == id }) {
             let r = store.annotations[idx].rect
@@ -1776,5 +1789,37 @@ private struct ScreenshotCanvasView: View {
         activeRotationDeg = nil
         dragMode = .none
         store.commitInteractiveEdit()
+    }
+
+    private func updateCursor(hovering: Bool) {
+        if !hovering {
+            NSCursor.arrow.set()
+            return
+        }
+        if isSpacePanning {
+            NSCursor.openHand.set()
+            return
+        }
+        switch store.activeTool {
+        case .select: NSCursor.arrow.set()
+        case .text: NSCursor.iBeam.set()
+        default: NSCursor.crosshair.set()
+        }
+    }
+}
+
+private struct BorderlessHoverButtonStyle: ButtonStyle {
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                Capsule().fill(
+                    configuration.isPressed
+                        ? Color.primary.opacity(0.14)
+                        : (isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
+            )
+            .onHover { isHovered = $0 }
     }
 }

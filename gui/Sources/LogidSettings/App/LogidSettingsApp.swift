@@ -18,22 +18,28 @@ struct LogidSettingsApp: App {
         }
         if let idx = args.firstIndex(of: "--screenshot") {
             let nextIdx = idx + 1
-            let img: NSImage?
-            if nextIdx < args.count && !args[nextIdx].hasPrefix("-") {
-                img = NSImage(contentsOfFile: args[nextIdx])
+            if nextIdx < args.count && !args[nextIdx].hasPrefix("-"),
+               let img = NSImage(contentsOfFile: args[nextIdx]) {
+                self.screenshotImage = img
+                NSApplication.shared.setActivationPolicy(.regular)
+                NSApplication.shared.applicationIconImage = Self.makeNativeMouseIcon()
+                NSApplication.shared.activate(ignoringOtherApps: true)
             } else {
-                img = ScreenshotCapture.captureArea()
-            }
-            guard let captured = img else {
+                self.screenshotImage = nil
+                let app = NSApplication.shared
+                app.setActivationPolicy(.accessory)
+                DispatchQueue.main.async {
+                    ScreenshotOverlayController.shared.start()
+                }
+                app.run()
                 exit(0)
             }
-            self.screenshotImage = captured
         } else {
             self.screenshotImage = nil
+            NSApplication.shared.setActivationPolicy(.regular)
+            NSApplication.shared.applicationIconImage = Self.makeNativeMouseIcon()
+            NSApplication.shared.activate(ignoringOtherApps: true)
         }
-        NSApplication.shared.setActivationPolicy(.regular)
-        NSApplication.shared.applicationIconImage = Self.makeNativeMouseIcon()
-        NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
     private static func makeNativeMouseIcon() -> NSImage {
@@ -73,7 +79,7 @@ struct LogidSettingsApp: App {
             }
         }
         .windowStyle(.automatic)
-        .windowToolbarStyle(.unified(showsTitle: screenshotImage != nil))
+        .windowToolbarStyle(.unified(showsTitle: false))
         .windowResizability(screenshotImage != nil ? .automatic : .contentSize)
     }
 }
