@@ -19,6 +19,8 @@ struct SettingsTabView: View {
     @State private var showResetConfirm: Bool = false
     @State private var showValidityPopover: Bool = false
     @State private var ioFeedback: String? = nil
+    @ObservedObject private var ssPrefs = ScreenshotPreferences.shared
+    @State private var hasScreenRecording: Bool = ScreenshotPreferences.hasScreenRecordingPermission()
 
     private var currentTheme: AppTheme {
         AppTheme(rawValue: appThemeRaw) ?? .system
@@ -416,8 +418,149 @@ struct SettingsTabView: View {
                         .padding(.vertical, rowPadV)
                     }
                 }
+
+                // MARK: Screenshot
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsSectionHeader(title: "Screenshot")
+                    SettingsCard {
+                        // Screen Recording Permission Row
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Screen Recording Permission")
+                                    .font(DS.rowTitleFont)
+                                Text(hasScreenRecording ? "Granted — instant frozen overlay enabled." : "Required to capture screen content.")
+                                    .font(DS.rowSubtextFont)
+                                    .foregroundStyle(hasScreenRecording ? Color.green : DS.secondaryText(for: scheme))
+                            }
+                            Spacer()
+                            if hasScreenRecording {
+                                Label("Granted", systemImage: "checkmark.circle.fill")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.green)
+                            } else {
+                                Button("Grant Access") {
+                                    ScreenshotPreferences.requestScreenRecordingPermission()
+                                    hasScreenRecording = ScreenshotPreferences.hasScreenRecordingPermission()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, rowPadV)
+
+                        Divider().padding(.horizontal, 14)
+
+                        // Hotkey + Save Folder
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Capture Area Hotkey")
+                                    .font(DS.rowTitleFont)
+                                Text("Global shortcut handled by logid daemon.")
+                                    .font(DS.rowSubtextFont)
+                                    .foregroundStyle(DS.secondaryText(for: scheme))
+                            }
+                            Spacer()
+                            Text("⌘ ⇧ X")
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, rowPadV)
+
+                        Divider().padding(.horizontal, 14)
+
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Save Folder")
+                                    .font(DS.rowTitleFont)
+                                Text(ssPrefs.saveFolderPath)
+                                    .font(DS.monoPathFont)
+                                    .foregroundStyle(DS.secondaryText(for: scheme))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                            Button("Choose…") {
+                                let p = NSOpenPanel()
+                                p.canChooseDirectories = true
+                                p.canChooseFiles = false
+                                if p.runModal() == .OK, let u = p.url {
+                                    ssPrefs.saveFolderURL = u
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, rowPadV)
+
+                        Divider().padding(.horizontal, 14)
+
+                        // Format & Auto-action
+                        HStack(spacing: 12) {
+                            Text("Format & Auto-Action")
+                                .font(DS.rowTitleFont)
+                            Spacer()
+                            Picker("", selection: $ssPrefs.formatRaw) {
+                                ForEach(ExportFormat.allCases) { f in Text(f.label).tag(f.rawValue) }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 150)
+
+                            Picker("", selection: $ssPrefs.autoActionRaw) {
+                                ForEach(ScreenshotAutoAction.allCases) { a in Text(a.label).tag(a.rawValue) }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .frame(width: 115)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, rowPadV)
+
+                        Divider().padding(.horizontal, 14)
+
+                        // Filename template
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Filename Template")
+                                    .font(DS.rowTitleFont)
+                                Text("Tokens: {date}, {time}, {app}")
+                                    .font(DS.rowSubtextFont)
+                                    .foregroundStyle(DS.secondaryText(for: scheme))
+                            }
+                            Spacer()
+                            TextField("Screenshot-{date}-{time}-{app}", text: $ssPrefs.filenameTemplate)
+                                .textFieldStyle(.roundedBorder)
+                                .font(DS.monoPathFont)
+                                .frame(width: 220)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, rowPadV)
+
+                        Divider().padding(.horizontal, 14)
+
+                        // Toggles: Quick Mode, Shutter Sound, First-Run Overlay
+                        VStack(spacing: 8) {
+                            Toggle("Quick mode (release to copy; press tool key within 1s to edit)", isOn: $ssPrefs.quickMode)
+                            Toggle("Shutter sound on capture", isOn: $ssPrefs.shutterSound)
+                            Toggle("Show first-run overlay hints", isOn: $ssPrefs.showFirstRunOverlay)
+                        }
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .font(.system(size: 13))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, rowPadV)
+                    }
+                }
             }
             .padding(18)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            hasScreenRecording = ScreenshotPreferences.hasScreenRecordingPermission()
         }
         .confirmationDialog("Reset all settings?", isPresented: $showResetConfirm, titleVisibility: .visible) {
             Button("Back up first") {

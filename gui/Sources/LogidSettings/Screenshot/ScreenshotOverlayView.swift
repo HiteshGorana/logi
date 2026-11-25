@@ -5,6 +5,7 @@ import SwiftUI
 struct ScreenshotOverlayView: View {
     let frozenImage: NSImage
     let frozenCG: CGImage
+    let displayID: CGDirectDisplayID
     let screenSize: CGSize
     let snapWindows: [SnapWindowInfo]
     let onDismiss: () -> Void
@@ -13,8 +14,18 @@ struct ScreenshotOverlayView: View {
     let onRecaptureWithDelay: (Int) -> Void
 
     @StateObject private var store = AnnotationStore()
+    @ObservedObject private var prefs = ScreenshotPreferences.shared
+    @ObservedObject private var history = CaptureHistoryStore.shared
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var detectedSensitiveRects: [CGRect] = []
+    @State private var quickModeTimer: DispatchWorkItem? = nil
+    @State private var showHistoryDrawer: Bool = false
+    @State private var historyQuery: String = ""
+    @State private var historyFavOnly: Bool = false
+    @State private var showSecretWarning: Bool = false
+    @State private var pendingSaveRect: CGRect? = nil
 
     // Selection state
     @State private var selectionRect: CGRect? = nil
@@ -246,6 +257,55 @@ struct ScreenshotOverlayView: View {
                 }
             }
 
+            // OCR Sensitive Items banner ("N sensitive items found. Blur all?")
+            if !detectedSensitiveRects.isEmpty {
+                VStack {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .foregroundStyle(.yellow)
+                        Text("\(detectedSensitiveRects.count) sensitive item\(detectedSensitiveRects.count == 1 ? "" : "s") found.")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white)
+                        Button("Blur all?") {
+                            blurDetectedSecrets()
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.accentColor))
+                        .buttonStyle(.plain)
+
+                        Button { detectedSensitiveRects = [] } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.7))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(
+                        Capsule()
+                            .fill(.ultraThinMaterial)
+                            .overlay(Capsule().fill(Color.black.opacity(0.45)))
+                    )
+                    .shadow(color: .black.opacity(0.3), radius: 12, y: 4)
+                    .padding(.top, 20)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            }
+
+            // History Drawer (left side)
+            if showHistoryDrawer {
+                HStack {
+                    historyDrawerView
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
+                    Spacer()
+                }
+            }
+
             // Toast pill
             if let msg = toastMessage {
                 VStack {
@@ -271,6 +331,18 @@ struct ScreenshotOverlayView: View {
             set: { if !$0 { commitTextEdit() } }
         )) {
             textEditSheet
+        }
+        .alert("Sensitive data detected", isPresented: $showSecretWarning) {
+            Button("Blur All & Save") {
+                blurDetectedSecrets()
+                if let r = pendingSaveRect { saveCropped(sel: r, force: true) }
+            }
+            Button("Save Anyway", role: .destructive) {
+                if let r = pendingSaveRect { saveCropped(sel: r, force: true) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(detectedSensitiveRects.count) sensitive item(s) detected in this capture.")
         }
         .onChange(of: store.strokeWidth) { newVal in
             if !widthFieldFocused { widthFieldText = "\(Int(newVal.rounded()))" }
@@ -388,6 +460,9 @@ struct ScreenshotOverlayView: View {
                 Button("Beautify Settings") { showToolSettingsSheet = true }
                 Divider()
                 Button("Smart Redact (OCR)") { runSmartRedact(in: sel) }
+                Button("Scrolling Capture") { runScrollingCapture(sel: sel) }
+                Button("Record 3s GIF") { runGIFCapture(sel: sel) }
+                Button("History Drawer") { showHistoryDrawer.toggle() }
                 if let last = ScreenshotOverlayController.shared.lastSelectionRect {
                     Button("Repeat Last Region") { selectionRect = last }
                 }
@@ -877,10 +952,19 @@ struct ScreenshotOverlayView: View {
             snapGuideX = nil; snapGuideY = nil
             let tol: CGFloat = 6
             if abs(next.midX - screenSize.width / 2) < tol {
+                if snapGuideX == nil && prefs.hapticSnap {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                }
                 next.origin.x = screenSize.width / 2 - next.width / 2; snapGuideX = screenSize.width / 2
             } else if abs(next.minX) < tol {
+                if snapGuideX == nil && prefs.hapticSnap {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                }
                 next.origin.x = 0; snapGuideX = 0
             } else if abs(next.maxX - screenSize.width) < tol {
+                if snapGuideX == nil && prefs.hapticSnap {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                }
                 next.origin.x = screenSize.width - next.width; snapGuideX = screenSize.width
             }
             if abs(next.midY - screenSize.height / 2) < tol {
@@ -983,6 +1067,12 @@ struct ScreenshotOverlayView: View {
             }
             if let r = selectionRect {
                 ScreenshotOverlayController.shared.lastSelectionRect = r
+                if prefs.quickMode {
+                    quickModeTimer?.cancel()
+                    let work = DispatchWorkItem { copyAndClose(sel: r) }
+                    quickModeTimer = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+                }
             }
         }
         snapGuideX = nil
@@ -1021,24 +1111,108 @@ struct ScreenshotOverlayView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onDismiss() }
     }
 
-    private func saveCropped(sel: CGRect) {
+    private func saveCropped(sel: CGRect, force: Bool = false) {
+        if !force && prefs.warnOnSecrets && !detectedSensitiveRects.isEmpty {
+            pendingSaveRect = sel
+            showSecretWarning = true
+            return
+        }
         guard let croppedBase = AnnotationRenderer.cropImage(frozenImage, to: sel) else { return }
         let shifted = store.annotations.map { ann -> Annotation in
             var copy = ann
             copy.rect = copy.rect.offsetBy(dx: -sel.minX, dy: -sel.minY)
             return copy
         }
-        let fmt = store.exportConfig.format
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd-HHmmss"
-        let url = saveFolderURL.appendingPathComponent("Screenshot-\(df.string(from: Date())).\(fmt.rawValue)")
+        let folder = prefs.saveFolderURL
+        let url = folder.appendingPathComponent(prefs.resolveFilename())
         if AnnotationRenderer.saveImage(
             baseImage: croppedBase, annotations: shifted,
-            beautify: store.beautify, format: fmt, scale: store.exportConfig.scale, to: url
+            beautify: store.beautify, format: prefs.format, scale: prefs.exportScale, to: url
         ) {
-            showToast("Saved to \(saveFolderURL.lastPathComponent)")
+            history.record(url: url, appName: NSWorkspace.shared.frontmostApplication?.localizedName ?? "Screen", ocrText: "")
+            showToast("Saved to \(folder.lastPathComponent)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { onDismiss() }
         }
+    }
+
+    private func blurDetectedSecrets() {
+        guard !detectedSensitiveRects.isEmpty else { return }
+        store.pushUndoSnapshot()
+        for r in detectedSensitiveRects {
+            store.annotations.append(Annotation(kind: .blur, rect: r, blurMode: store.blurMode, blurScale: store.blurScale))
+        }
+        let count = detectedSensitiveRects.count
+        detectedSensitiveRects = []
+        showToast("Blurred \(count) item\(count == 1 ? "" : "s")")
+    }
+
+    private func runScrollingCapture(sel: CGRect) {
+        showToast("Scrolling capture…")
+        ScrollingCaptureHelper.captureStitched(displayID: displayID, screenSize: screenSize, selection: sel) { img in
+            if let img = img {
+                onOpenInEditor(img)
+            } else {
+                showToast("Scroll capture failed")
+            }
+        }
+    }
+
+    private func runGIFCapture(sel: CGRect) {
+        let url = prefs.saveFolderURL.appendingPathComponent("Capture-\(Int(Date().timeIntervalSince1970)).gif")
+        showToast("Recording 3s GIF…")
+        ShortGIFRecorder.recordGIF(displayID: displayID, screenSize: screenSize, selection: sel, to: url) { ok in
+            showToast(ok ? "Saved GIF to \(prefs.saveFolderURL.lastPathComponent)" : "GIF failed")
+            if ok { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { onDismiss() } }
+        }
+    }
+
+    private var historyDrawerView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("History").font(.headline)
+                Spacer()
+                Button { historyFavOnly.toggle() } label: {
+                    Image(systemName: historyFavOnly ? "star.fill" : "star")
+                        .foregroundStyle(historyFavOnly ? .yellow : .secondary)
+                }.buttonStyle(.plain)
+                Button { showHistoryDrawer = false } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }.buttonStyle(.plain)
+            }
+            TextField("Search OCR, app, tag…", text: $historyQuery)
+                .textFieldStyle(.roundedBorder)
+                .font(.caption)
+
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(history.filtered(query: historyQuery, favoritesOnly: historyFavOnly)) { item in
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.fileURL.lastPathComponent).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                                Text(item.appName).font(.system(size: 10)).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button { history.toggleFavorite(item.id) } label: {
+                                Image(systemName: item.isFavorite ? "star.fill" : "star")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(item.isFavorite ? .yellow : .secondary)
+                            }.buttonStyle(.plain)
+                        }
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+                        .onTapGesture {
+                            if let img = NSImage(contentsOf: item.fileURL) { onOpenInEditor(img) }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 240)
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.28), radius: 16, x: 4)
+        .padding(16)
     }
 
     private func shareCropped(sel: CGRect) {
@@ -1055,12 +1229,7 @@ struct ScreenshotOverlayView: View {
             showToast("No sensitive text detected")
             return
         }
-        store.pushUndoSnapshot()
-        for r in regions {
-            let shifted = r.offsetBy(dx: sel.minX, dy: sel.minY)
-            store.annotations.append(Annotation(kind: .blur, rect: shifted, blurMode: store.blurMode, blurScale: store.blurScale))
-        }
-        showToast("Redacted \(regions.count)")
+        detectedSensitiveRects = regions.map { $0.offsetBy(dx: sel.minX, dy: sel.minY) }
     }
 
     private func commitWidthField() {
@@ -1155,11 +1324,18 @@ struct ScreenshotOverlayView: View {
                     }
                 default:
                     if mods.isEmpty {
+                        quickModeTimer?.cancel()
                         switch chars {
+                        case "w":
+                            if let hw = hoveredWindow { selectionRect = hw.frame; return nil }
+                        case "f":
+                            selectionRect = CGRect(origin: .zero, size: screenSize); return nil
                         case "v": store.activeTool = .select; return nil
                         case "a": store.activeTool = .arrow; return nil
                         case "l": store.activeTool = .line; return nil
-                        case "r": store.activeTool = .rectangle; return nil
+                        case "r":
+                            if selectionRect == nil { isCreatingSelection = false; return nil }
+                            store.activeTool = .rectangle; return nil
                         case "o": store.activeTool = .ellipse; return nil
                         case "p": store.activeTool = .freehand; return nil
                         case "h": store.activeTool = .highlighter; return nil

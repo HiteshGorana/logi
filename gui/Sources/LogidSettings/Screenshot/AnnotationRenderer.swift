@@ -57,10 +57,25 @@ enum AnnotationRenderer {
         case .arrow:
             let a = ann.localPoint(forNormalized: ann.startNorm)
             let b = ann.localPoint(forNormalized: ann.endNorm)
-            let angle = atan2(b.y - a.y, b.x - a.x)
             let headLen = max(14, ann.strokeWidth * 4.2)
             let headAngle: CGFloat = .pi / 6.5
 
+            if ann.arrowHeadStyle == .curved {
+                let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+                let dx = b.x - a.x, dy = b.y - a.y
+                let ctrl = CGPoint(x: mid.x - dy * 0.22, y: mid.y + dx * 0.22)
+                let endAngle = atan2(b.y - ctrl.y, b.x - ctrl.x)
+                ctx.setStrokeColor(ann.strokeColor.cgColor)
+                ctx.beginPath()
+                ctx.move(to: a)
+                ctx.addQuadCurve(to: b, control: ctrl)
+                ctx.strokePath()
+                ctx.setLineDash(phase: 0, lengths: [])
+                drawArrowHead(tip: b, angle: endAngle, headLen: headLen, headAngle: headAngle, style: .filled, color: ann.strokeColor.cgColor, in: ctx)
+                break
+            }
+
+            let angle = atan2(b.y - a.y, b.x - a.x)
             let shaftStart = ann.arrowHeadStyle == .doubleHead
                 ? CGPoint(x: a.x + cos(angle) * (headLen * 0.55), y: a.y + sin(angle) * (headLen * 0.55))
                 : a
@@ -391,7 +406,9 @@ enum AnnotationRenderer {
         case .png:
             return rep.representation(using: .png, properties: [:])
         case .jpg:
-            return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.92])
+            return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.90])
+        case .webp:
+            return rep.representation(using: .png, properties: [:])
         }
     }
 

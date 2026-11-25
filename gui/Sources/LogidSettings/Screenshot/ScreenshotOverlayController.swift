@@ -56,7 +56,19 @@ final class PinnedImageWindow: NSWindow {
         closeBtn.autoresizingMask = [.maxXMargin, .minYMargin]
         container.addSubview(closeBtn)
 
+        let ghostBtn = NSButton(title: "◎", target: self, action: #selector(toggleClickThrough))
+        ghostBtn.bezelStyle = .circular
+        ghostBtn.toolTip = "Toggle Click-Through"
+        ghostBtn.frame = NSRect(x: 32, y: image.size.height - 28, width: 20, height: 20)
+        ghostBtn.autoresizingMask = [.maxXMargin, .minYMargin]
+        container.addSubview(ghostBtn)
+
         self.contentView = container
+    }
+
+    @objc private func toggleClickThrough() {
+        ignoresMouseEvents.toggle()
+        alphaValue = ignoresMouseEvents ? 0.65 : 1.0
     }
 
     override var canBecomeKey: Bool { true }
@@ -92,7 +104,8 @@ final class PinnedImageWindow: NSWindow {
 final class ScreenshotOverlayController {
     static let shared = ScreenshotOverlayController()
 
-    private var overlayWindow: OverlayPanelWindow?
+    private var overlayWindows: [OverlayPanelWindow] = []
+    private var countdownWindow: OverlayPanelWindow?
     private var editorWindow: NSWindow?
     private var pinnedWindows: [PinnedImageWindow] = []
 
@@ -113,57 +126,102 @@ final class ScreenshotOverlayController {
 
     func start(delay: Int = 0) {
         if delay > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(delay)) { [weak self] in
-                self?.presentOverlay()
+            showCountdown(seconds: delay) { [weak self] in
+                self?.presentOverlays()
             }
         } else {
-            presentOverlay()
+            presentOverlays()
         }
     }
 
-    private func presentOverlay() {
-        let mouseLoc = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) ?? NSScreen.main ?? NSScreen.screens[0]
-        let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
-
-        guard let cgFrozen = CGDisplayCreateImage(displayID) else {
-            NSApp.terminate(nil)
-            return
-        }
-        let frozenImage = NSImage(cgImage: cgFrozen, size: screen.frame.size)
-        let snapWindows = enumerateWindows(on: screen)
-
-        let win = OverlayPanelWindow(
-            contentRect: screen.frame,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
+    private func showCountdown(seconds: Int, completion: @escaping () -> Void) {
+        let screen = NSScreen.main ?? NSScreen.screens[0]
+        let rect = CGRect(x: screen.frame.midX - 54, y: screen.frame.maxY - 96, width: 108, height: 42)
+        let win = OverlayPanelWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
         win.level = .screenSaver
         win.isOpaque = false
         win.backgroundColor = .clear
-        win.hasShadow = false
-        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        win.hasShadow = true
+        self.countdownWindow = win
 
-        let rootView = ScreenshotOverlayView(
-            frozenImage: frozenImage,
-            frozenCG: cgFrozen,
-            screenSize: screen.frame.size,
-            snapWindows: snapWindows,
-            onDismiss: { [weak self] in self?.fadeOutAndClose() },
-            onPin: { [weak self] img in self?.pinImage(img, on: screen) },
-            onOpenInEditor: { [weak self] img in self?.openInEditor(img) },
-            onRecaptureWithDelay: { [weak self] delay in
-                self?.overlayWindow?.orderOut(nil)
-                self?.overlayWindow = nil
-                self?.start(delay: delay)
+        func tick(_ remaining: Int) {
+            if remaining <= 0 {
+                win.orderOut(nil)
+                self.countdownWindow = nil
+                completion()
+                return
             }
-        )
+            let pill = Text("Capture in \(remaining)…")
+                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(Color.black.opacity(0.78)))
+            win.contentView = NSHostingView(rootView: pill)
+            win.orderFront(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                tick(remaining - 1)
+            }
+        }
+        tick(seconds)
+    }
 
-        win.contentView = NSHostingView(rootView: rootView)
-        win.makeKeyAndOrderFront(nil)
+    private func presentOverlays() {
+        overlayWindows.forEach { $0.orderOut(nil) }
+        overlayWindows.removeAll()
+
+        if ScreenshotPreferences.shared.shutterSound {
+            NSSound(named: NSSound.Name("Grab"))?.play()
+        }
+
+        let mouseLoc = NSEvent.mouseLocation
+        for screen in NSScreen.screens {
+            let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
+            guard let cgFrozen = CGDisplayCreateImage(displayID) else { continue }
+            let frozenImage = NSImage(cgImage: cgFrozen, size: screen.frame.size)
+            let snapWindows = enumerateWindows(on: screen)
+
+            let win = OverlayPanelWindow(
+                contentRect: screen.frame,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            win.level = .screenSaver
+            win.isOpaque = false
+            win.backgroundColor = .clear
+            win.hasShadow = false
+            win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+            let rootView = ScreenshotOverlayView(
+                frozenImage: frozenImage,
+                frozenCG: cgFrozen,
+                displayID: displayID,
+                screenSize: screen.frame.size,
+                snapWindows: snapWindows,
+                onDismiss: { [weak self] in self?.fadeOutAndClose() },
+                onPin: { [weak self] img in self?.pinImage(img, on: screen) },
+                onOpenInEditor: { [weak self] img in self?.openInEditor(img) },
+                onRecaptureWithDelay: { [weak self] delay in
+                    self?.overlayWindows.forEach { $0.orderOut(nil) }
+                    self?.overlayWindows.removeAll()
+                    self?.start(delay: delay)
+                }
+            )
+
+            win.contentView = NSHostingView(rootView: rootView)
+            if NSMouseInRect(mouseLoc, screen.frame, false) {
+                win.makeKeyAndOrderFront(nil)
+            } else {
+                win.orderFront(nil)
+            }
+            overlayWindows.append(win)
+        }
+        if overlayWindows.isEmpty {
+            NSApp.terminate(nil)
+            return
+        }
         NSApp.activate(ignoringOtherApps: true)
-        self.overlayWindow = win
     }
 
     private func enumerateWindows(on screen: NSScreen) -> [SnapWindowInfo] {
@@ -196,17 +254,18 @@ final class ScreenshotOverlayController {
     }
 
     func fadeOutAndClose() {
-        guard let win = overlayWindow else {
+        guard !overlayWindows.isEmpty else {
             terminateIfIdle()
             return
         }
+        let wins = overlayWindows
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.15
-            win.animator().alphaValue = 0
+            for w in wins { w.animator().alphaValue = 0 }
         }, completionHandler: { [weak self] in
             Task { @MainActor in
-                win.orderOut(nil)
-                self?.overlayWindow = nil
+                for w in wins { w.orderOut(nil) }
+                self?.overlayWindows.removeAll()
                 self?.terminateIfIdle()
             }
         })
@@ -225,8 +284,8 @@ final class ScreenshotOverlayController {
     }
 
     func openInEditor(_ img: NSImage) {
-        overlayWindow?.orderOut(nil)
-        overlayWindow = nil
+        overlayWindows.forEach { $0.orderOut(nil) }
+        overlayWindows.removeAll()
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 980, height: 660),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -243,7 +302,7 @@ final class ScreenshotOverlayController {
     }
 
     private func terminateIfIdle() {
-        if overlayWindow == nil && editorWindow == nil && pinnedWindows.isEmpty {
+        if overlayWindows.isEmpty && editorWindow == nil && pinnedWindows.isEmpty {
             NSApp.terminate(nil)
         }
     }

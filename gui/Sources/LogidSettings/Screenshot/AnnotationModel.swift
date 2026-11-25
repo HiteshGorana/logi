@@ -106,6 +106,7 @@ enum ArrowHeadStyle: String, CaseIterable, Identifiable, Equatable {
     case filled
     case open
     case doubleHead
+    case curved
 
     var id: String { rawValue }
     var label: String {
@@ -113,6 +114,7 @@ enum ArrowHeadStyle: String, CaseIterable, Identifiable, Equatable {
         case .filled: return "Filled"
         case .open: return "Open"
         case .doubleHead: return "Both"
+        case .curved: return "Curved"
         }
     }
 }
@@ -256,6 +258,7 @@ struct BeautifyConfig: Equatable {
 enum ExportFormat: String, CaseIterable, Identifiable {
     case png
     case jpg
+    case webp
 
     var id: String { rawValue }
     var label: String { rawValue.uppercased() }
@@ -791,6 +794,16 @@ final class AnnotationStore: ObservableObject {
         pushUndoSnapshot()
         annotations.removeAll(where: { selectedIDs.contains($0.id) })
         selectedIDs.removeAll()
+        renumberSteps()
+    }
+
+    func renumberSteps() {
+        var n = 1
+        for i in annotations.indices where annotations[i].kind == .step {
+            annotations[i].stepNumber = n
+            n += 1
+        }
+        nextStepCounter = n
     }
 
     func duplicateSelected(offset: CGFloat = 18) -> [UUID] {
