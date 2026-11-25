@@ -147,49 +147,23 @@ struct KeyboardTabView: View {
         Form {
             // MARK: Connected Keyboard
             Section {
-                HStack(spacing: 12) {
-                    SettingsIconBadge(symbol: "keyboard.fill", color: isConnected ? .blue : .gray)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(store.live.keyboardName)
-                            .font(.system(size: 15, weight: .medium))
-                        Text(store.live.keyboardTransport.isEmpty
-                             ? "Connect MX Keys via Bluetooth or Bolt"
-                             : "\(store.live.keyboardTransport) · HID++ 2.0")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if let bat = store.live.keyboardBattery {
-                        Label("\(bat)%", systemImage: store.live.keyboardCharging ? "battery.100.bolt" : "battery.75")
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(bat <= 20 ? .red : .secondary)
-                    }
-                    if !isConnected {
-                        Button {
-                            isScanning = true
-                            store.refreshLive()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                                isScanning = false
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                if isScanning {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .scaleEffect(0.75)
-                                }
-                                Text("Scan again")
-                            }
-                        }
-                        .controlSize(.small)
-                        .disabled(isScanning)
-                    }
-                }
-                .padding(.vertical, 2)
+                DeviceHeaderCard(
+                    symbol: "keyboard.fill",
+                    tint: .blue,
+                    name: store.live.keyboardName,
+                    transport: store.live.keyboardTransport,
+                    connected: isConnected,
+                    battery: store.live.keyboardBattery,
+                    charging: store.live.keyboardCharging,
+                    checking: store.isProbingDevices
+                )
             } header: {
                 Text("CONNECTED KEYBOARD")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+            }
+            .onAppear {
+                store.refreshLive()
             }
 
             // MARK: Top-Row Keys

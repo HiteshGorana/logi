@@ -89,22 +89,32 @@ struct DeviceHeaderCard: View {
     let connected: Bool
     let battery: Int?
     let charging: Bool
+    var checking: Bool = false
 
     var body: some View {
         HStack(spacing: 12) {
             SettingsIconBadge(symbol: symbol, color: connected ? tint : .gray)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    Text(name)
+                    Text(checking && !connected ? "Checking device…" : name)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(connected ? .primary : .secondary)
                     HStack(spacing: 4) {
-                        Circle()
-                            .fill(connected ? Color.green : Color.secondary.opacity(0.45))
-                            .frame(width: 6, height: 6)
-                        Text(connected ? (transport.isEmpty ? "Connected" : "Connected · \(transport)") : "Disconnected")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(connected ? .primary : .secondary)
+                        if checking && !connected {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.65)
+                            Text("Checking…")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Circle()
+                                .fill(connected ? Color.green : Color.secondary.opacity(0.45))
+                                .frame(width: 6, height: 6)
+                            Text(connected ? (transport.isEmpty ? "Connected" : "Connected · \(transport)") : "Disconnected")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(connected ? .primary : .secondary)
+                        }
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)

@@ -8,6 +8,7 @@ final class ConfigStore: ObservableObject {
     @Published var statusMessage: String = ""
     @Published var isDirty: Bool = false
     @Published var isUpdatingLaunchAgent: Bool = false
+    @Published var isProbingDevices: Bool = false
     @Published private(set) var savedConfig = LogidConfig()
     private var undoStack: [LogidConfig] = []
     private var redoStack: [LogidConfig] = []
@@ -661,7 +662,8 @@ final class ConfigStore: ObservableObject {
 
     func refreshLive() {
         refreshDaemonStatus()
-        guard let bin = self.live.daemonBinaryPath else { return }
+        guard !isProbingDevices, let bin = self.live.daemonBinaryPath else { return }
+        isProbingDevices = true
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let proc = Process()
@@ -720,6 +722,7 @@ final class ConfigStore: ObservableObject {
                     }
                 }
                 self.live = info
+                self.isProbingDevices = false
             }
         }
     }

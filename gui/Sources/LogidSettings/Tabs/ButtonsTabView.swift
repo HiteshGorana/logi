@@ -242,8 +242,12 @@ struct ButtonsTabView: View {
                     transport: store.live.transport,
                     connected: isConnected,
                     battery: store.live.battery,
-                    charging: store.live.charging
+                    charging: store.live.charging,
+                    checking: store.isProbingDevices
                 )
+            }
+            .onAppear {
+                store.refreshLive()
             }
 
             Section {
