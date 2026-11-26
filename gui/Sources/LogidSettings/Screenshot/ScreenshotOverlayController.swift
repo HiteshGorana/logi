@@ -17,6 +17,10 @@ final class PinnedImageWindow: NSWindow {
     private var currentZoom: CGFloat = 1.0
     private var baseSize: NSSize
     private var imageView: NSImageView
+    private var clickThroughEnabled: Bool = false
+    private var flagsMonitor: Any? = nil
+    private var controlsWindow: NSWindow? = nil
+    private var ghostBtn: NSButton? = nil
 
     init(image: NSImage, screenFrame: CGRect) {
         self.baseSize = image.size
@@ -49,26 +53,85 @@ final class PinnedImageWindow: NSWindow {
         imageView.frame = container.bounds
         imageView.autoresizingMask = [.width, .height]
         container.addSubview(imageView)
+        self.contentView = container
+
+        // Always-clickable independent non-activating panel for × and ◎
+        let pillRect = CGRect(x: rect.minX + 8, y: rect.maxY - 30, width: 52, height: 22)
+        let pill = NSPanel(
+            contentRect: pillRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        pill.level = .statusBar
+        pill.isOpaque = false
+        pill.backgroundColor = .clear
+        pill.hasShadow = true
+        pill.ignoresMouseEvents = false
+        pill.hidesOnDeactivate = false
+        pill.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+        let pillView = NSView(frame: NSRect(x: 0, y: 0, width: 52, height: 22))
+        pillView.wantsLayer = true
+        pillView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+        pillView.layer?.cornerRadius = 11
 
         let closeBtn = NSButton(title: "×", target: self, action: #selector(closeSelf))
         closeBtn.bezelStyle = .circular
-        closeBtn.frame = NSRect(x: 8, y: image.size.height - 28, width: 20, height: 20)
-        closeBtn.autoresizingMask = [.maxXMargin, .minYMargin]
-        container.addSubview(closeBtn)
+        closeBtn.toolTip = "Close"
+        closeBtn.frame = NSRect(x: 3, y: 1, width: 20, height: 20)
+        pillView.addSubview(closeBtn)
 
-        let ghostBtn = NSButton(title: "◎", target: self, action: #selector(toggleClickThrough))
-        ghostBtn.bezelStyle = .circular
-        ghostBtn.toolTip = "Toggle Click-Through"
-        ghostBtn.frame = NSRect(x: 32, y: image.size.height - 28, width: 20, height: 20)
-        ghostBtn.autoresizingMask = [.maxXMargin, .minYMargin]
-        container.addSubview(ghostBtn)
+        let gBtn = NSButton(title: "◎", target: self, action: #selector(toggleClickThrough))
+        gBtn.bezelStyle = .circular
+        gBtn.toolTip = "Toggle Click-Through"
+        gBtn.frame = NSRect(x: 28, y: 1, width: 20, height: 20)
+        pillView.addSubview(gBtn)
+        self.ghostBtn = gBtn
 
-        self.contentView = container
+        pill.contentView = pillView
+        self.controlsWindow = pill
+        pill.orderFront(nil)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(syncControlsPosition),
+            name: NSWindow.didMoveNotification,
+            object: self
+        )
+    }
+
+    @objc private func syncControlsPosition() {
+        controlsWindow?.setFrameOrigin(NSPoint(x: frame.minX + 8, y: frame.maxY - 30))
     }
 
     @objc private func toggleClickThrough() {
-        ignoresMouseEvents.toggle()
-        alphaValue = ignoresMouseEvents ? 0.65 : 1.0
+        clickThroughEnabled.toggle()
+        ignoresMouseEvents = clickThroughEnabled
+        alphaValue = clickThroughEnabled ? 0.65 : 1.0
+        ghostBtn?.contentTintColor = clickThroughEnabled ? .controlAccentColor : nil
+
+        if clickThroughEnabled {
+            if flagsMonitor == nil {
+                flagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+                    guard let self, self.clickThroughEnabled else { return }
+                    let optHeld = event.modifierFlags.contains(.option)
+                    DispatchQueue.main.async {
+                        self.ignoresMouseEvents = !optHeld
+                        self.alphaValue = optHeld ? 1.0 : 0.65
+                    }
+                }
+            }
+        } else {
+            removeFlagsMonitor()
+        }
+    }
+
+    private func removeFlagsMonitor() {
+        if let m = flagsMonitor {
+            NSEvent.removeMonitor(m)
+            flagsMonitor = nil
+        }
     }
 
     override var canBecomeKey: Bool { true }
@@ -83,7 +146,9 @@ final class PinnedImageWindow: NSWindow {
         let newW = baseSize.width * currentZoom
         let newH = baseSize.height * currentZoom
         let center = CGPoint(x: frame.midX, y: frame.midY)
-        setFrame(CGRect(x: center.x - newW / 2, y: center.y - newH / 2, width: newW, height: newH), display: true)
+        let nextFrame = CGRect(x: center.x - newW / 2, y: center.y - newH / 2, width: newW, height: newH)
+        setFrame(nextFrame, display: true)
+        controlsWindow?.setFrameOrigin(NSPoint(x: nextFrame.minX + 8, y: nextFrame.maxY - 30))
     }
 
     override func keyDown(with event: NSEvent) {
@@ -95,19 +160,26 @@ final class PinnedImageWindow: NSWindow {
     }
 
     @objc private func closeSelf() {
+        NotificationCenter.default.removeObserver(self)
+        removeFlagsMonitor()
+        if let pill = controlsWindow {
+            pill.orderOut(nil)
+            controlsWindow = nil
+        }
         ScreenshotOverlayController.shared.removePinned(self)
         orderOut(nil)
     }
 }
 
 @MainActor
-final class ScreenshotOverlayController {
+final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
     static let shared = ScreenshotOverlayController()
 
     private var overlayWindows: [OverlayPanelWindow] = []
     private var countdownWindow: OverlayPanelWindow?
     private var editorWindow: NSWindow?
     private var pinnedWindows: [PinnedImageWindow] = []
+    private var isDismissing: Bool = false
 
     private let lastRectKey = "logid.screenshot.lastSelectionRect"
 
@@ -175,9 +247,10 @@ final class ScreenshotOverlayController {
         }
 
         let mouseLoc = NSEvent.mouseLocation
-        for screen in NSScreen.screens {
+        let screens = NSScreen.screens
+        for (idx, screen) in screens.enumerated() {
             let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
-            let cgFrozen: CGImage? = CGDisplayCreateImage(displayID) ?? Self.fallbackCaptureDisplay(displayID: displayID)
+            let cgFrozen: CGImage? = CGDisplayCreateImage(displayID) ?? Self.fallbackCaptureDisplay(displayIndex: idx + 1, totalDisplays: screens.count)
             guard let cgFrozen else { continue }
             let frozenImage = NSImage(cgImage: cgFrozen, size: screen.frame.size)
             let snapWindows = enumerateWindows(on: screen)
@@ -225,12 +298,16 @@ final class ScreenshotOverlayController {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private static func fallbackCaptureDisplay(displayID: CGDirectDisplayID) -> CGImage? {
+    private static func fallbackCaptureDisplay(displayIndex: Int, totalDisplays: Int) -> CGImage? {
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("logid-freeze-\(UUID().uuidString).bmp")
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        proc.arguments = ["-x", "-t", "bmp", "-D", "\(displayID == CGMainDisplayID() ? 1 : 2)", tmp.path]
+        if totalDisplays > 1 {
+            proc.arguments = ["-x", "-t", "bmp", "-D", "\(displayIndex)", tmp.path]
+        } else {
+            proc.arguments = ["-x", "-t", "bmp", tmp.path]
+        }
         do {
             try proc.run()
             proc.waitUntilExit()
@@ -276,10 +353,13 @@ final class ScreenshotOverlayController {
     }
 
     func fadeOutAndClose() {
+        guard !isDismissing else { return }
         guard !overlayWindows.isEmpty else {
             terminateIfIdle()
             return
         }
+        isDismissing = true
+        NSCursor.arrow.set()
         let wins = overlayWindows
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.15
@@ -288,6 +368,7 @@ final class ScreenshotOverlayController {
             Task { @MainActor in
                 for w in wins { w.orderOut(nil) }
                 self?.overlayWindows.removeAll()
+                self?.isDismissing = false
                 self?.terminateIfIdle()
             }
         })
@@ -308,6 +389,7 @@ final class ScreenshotOverlayController {
     func openInEditor(_ img: NSImage) {
         overlayWindows.forEach { $0.orderOut(nil) }
         overlayWindows.removeAll()
+        NSCursor.arrow.set()
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 980, height: 660),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -316,11 +398,19 @@ final class ScreenshotOverlayController {
         )
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
+        win.delegate = self
         win.center()
         win.contentView = NSHostingView(rootView: ScreenshotEditorView(baseImage: img))
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         self.editorWindow = win
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let win = notification.object as? NSWindow, win === editorWindow {
+            editorWindow = nil
+            terminateIfIdle()
+        }
     }
 
     private func terminateIfIdle() {

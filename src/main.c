@@ -101,8 +101,15 @@ static void on_trackpad_gesture(void *ctx, trackpad_gesture_t g, action_kind_t a
 static bool g_reloading = false;
 
 extern char **environ;
+static pid_t g_screenshot_pid = 0;
 
 static void launch_screenshot_tool(void) {
+    if (g_screenshot_pid > 0 && kill(g_screenshot_pid, 0) == 0) {
+        log_info("screenshot", "capture already active (pid=%d); ignoring", (int)g_screenshot_pid);
+        return;
+    }
+    g_screenshot_pid = 0;
+
     char exe_path[1024];
     uint32_t sz = sizeof(exe_path);
     char candidate[1280];
@@ -135,6 +142,7 @@ static void launch_screenshot_tool(void) {
     if (rc != 0) {
         log_warn("screenshot", "posix_spawn failed: %d", rc);
     } else {
+        g_screenshot_pid = pid;
         log_info("screenshot", "launched capture (pid=%d)", (int)pid);
     }
 }

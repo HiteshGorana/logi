@@ -423,7 +423,7 @@ struct ScreenshotOverlayView: View {
 
         // Action Rail: 12pt offset from selection edge; slides along edge if handle would overlap
         let railW: CGFloat = 48
-        let railH: CGFloat = 224
+        let railH: CGFloat = 266
         let railOnRight = (screenSize.width - sel.maxX) >= (12 + railW + 8)
         let railX = railOnRight
             ? min(screenSize.width - railW / 2 - 8, sel.maxX + 12 + railW / 2)
@@ -433,6 +433,9 @@ struct ScreenshotOverlayView: View {
         let railY = max(railH / 2 + 12, min(screenSize.height - railH / 2 - 12, preferredRailY))
 
         VStack(spacing: 6) {
+            railButton(icon: "pencil.and.outline", help: "Open in Editor") {
+                if let img = renderCroppedComposite(for: sel) { onOpenInEditor(img) }
+            }
             railButton(icon: "pin", help: "Pin Floating Image") {
                 if let img = renderCroppedComposite(for: sel) { onPin(img) }
             }
@@ -454,9 +457,6 @@ struct ScreenshotOverlayView: View {
 
             Menu {
                 Button("Share…") { shareCropped(sel: sel) }
-                Button("Open with Editor") {
-                    if let img = renderCroppedComposite(for: sel) { onOpenInEditor(img) }
-                }
                 Button("Beautify Settings") { showToolSettingsSheet = true }
                 Divider()
                 Button("Smart Redact (OCR)") { runSmartRedact(in: sel) }
@@ -1124,6 +1124,7 @@ struct ScreenshotOverlayView: View {
             return copy
         }
         let folder = prefs.saveFolderURL
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent(prefs.resolveFilename())
         if AnnotationRenderer.saveImage(
             baseImage: croppedBase, annotations: shifted,
@@ -1132,6 +1133,8 @@ struct ScreenshotOverlayView: View {
             history.record(url: url, appName: NSWorkspace.shared.frontmostApplication?.localizedName ?? "Screen", ocrText: "")
             showToast("Saved to \(folder.lastPathComponent)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { onDismiss() }
+        } else {
+            showToast("Save failed")
         }
     }
 
@@ -1272,6 +1275,8 @@ struct ScreenshotOverlayView: View {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // On multi-display setups, only the key window's overlay handles keyboard shortcuts
+            if let kw = NSApp.keyWindow, kw.frame.size != screenSize { return event }
             if editingTextID != nil || widthFieldFocused { return event }
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
