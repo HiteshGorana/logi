@@ -13,6 +13,29 @@ final class OverlayPanelWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
+final class PinnedDragHandleView: NSView {
+    weak var targetWindow: NSWindow?
+    private var startMouse: NSPoint = .zero
+    private var startOrigin: NSPoint = .zero
+
+    override func mouseDown(with event: NSEvent) {
+        startMouse = NSEvent.mouseLocation
+        startOrigin = targetWindow?.frame.origin ?? .zero
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let win = targetWindow else { return }
+        let cur = NSEvent.mouseLocation
+        let next = NSPoint(x: startOrigin.x + (cur.x - startMouse.x),
+                           y: startOrigin.y + (cur.y - startMouse.y))
+        win.setFrameOrigin(next)
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+}
+
 final class PinnedImageWindow: NSWindow {
     private var currentZoom: CGFloat = 1.0
     private var baseSize: NSSize
@@ -55,8 +78,9 @@ final class PinnedImageWindow: NSWindow {
         container.addSubview(imageView)
         self.contentView = container
 
-        // Always-clickable independent non-activating panel for × and ◎
-        let pillRect = CGRect(x: rect.minX + 8, y: rect.maxY - 30, width: 52, height: 22)
+        // Always-clickable independent non-activating panel for ×, ◎, and ✥ drag handle
+        let pillW: CGFloat = 76
+        let pillRect = CGRect(x: rect.minX + 8, y: rect.maxY - 30, width: pillW, height: 22)
         let pill = NSPanel(
             contentRect: pillRect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -71,7 +95,7 @@ final class PinnedImageWindow: NSWindow {
         pill.hidesOnDeactivate = false
         pill.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
-        let pillView = NSView(frame: NSRect(x: 0, y: 0, width: 52, height: 22))
+        let pillView = NSView(frame: NSRect(x: 0, y: 0, width: pillW, height: 22))
         pillView.wantsLayer = true
         pillView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
         pillView.layer?.cornerRadius = 11
@@ -88,6 +112,17 @@ final class PinnedImageWindow: NSWindow {
         gBtn.frame = NSRect(x: 28, y: 1, width: 20, height: 20)
         pillView.addSubview(gBtn)
         self.ghostBtn = gBtn
+
+        let dragHandle = PinnedDragHandleView(frame: NSRect(x: 52, y: 1, width: 20, height: 20))
+        dragHandle.targetWindow = self
+        dragHandle.toolTip = "Drag to Move"
+        let dragLabel = NSTextField(labelWithString: "✥")
+        dragLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        dragLabel.textColor = .white.withAlphaComponent(0.9)
+        dragLabel.alignment = .center
+        dragLabel.frame = NSRect(x: 0, y: 2, width: 20, height: 18)
+        dragHandle.addSubview(dragLabel)
+        pillView.addSubview(dragHandle)
 
         pill.contentView = pillView
         self.controlsWindow = pill
