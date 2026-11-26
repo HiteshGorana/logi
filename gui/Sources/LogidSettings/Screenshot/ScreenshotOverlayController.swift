@@ -13,199 +13,6 @@ final class OverlayPanelWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-final class PinnedDragHandleView: NSView {
-    weak var targetWindow: NSWindow?
-    private var startMouse: NSPoint = .zero
-    private var startOrigin: NSPoint = .zero
-
-    override func mouseDown(with event: NSEvent) {
-        startMouse = NSEvent.mouseLocation
-        startOrigin = targetWindow?.frame.origin ?? .zero
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let win = targetWindow else { return }
-        let cur = NSEvent.mouseLocation
-        let next = NSPoint(x: startOrigin.x + (cur.x - startMouse.x),
-                           y: startOrigin.y + (cur.y - startMouse.y))
-        win.setFrameOrigin(next)
-    }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .openHand)
-    }
-}
-
-final class PinnedImageWindow: NSWindow {
-    private var currentZoom: CGFloat = 1.0
-    private var baseSize: NSSize
-    private var imageView: NSImageView
-    private var clickThroughEnabled: Bool = false
-    private var flagsMonitor: Any? = nil
-    private var controlsWindow: NSWindow? = nil
-    private var ghostBtn: NSButton? = nil
-
-    init(image: NSImage, screenFrame: CGRect) {
-        self.baseSize = image.size
-        self.imageView = NSImageView(image: image)
-        self.imageView.imageScaling = .scaleProportionallyUpOrDown
-
-        let rect = CGRect(
-            x: screenFrame.midX - image.size.width / 2,
-            y: screenFrame.midY - image.size.height / 2,
-            width: image.size.width,
-            height: image.size.height
-        )
-        super.init(
-            contentRect: rect,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        self.level = .floating
-        self.isOpaque = false
-        self.backgroundColor = .clear
-        self.hasShadow = true
-        self.isMovableByWindowBackground = true
-        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
-        let container = NSView(frame: CGRect(origin: .zero, size: image.size))
-        container.wantsLayer = true
-        container.layer?.cornerRadius = 8
-        container.layer?.masksToBounds = true
-        imageView.frame = container.bounds
-        imageView.autoresizingMask = [.width, .height]
-        container.addSubview(imageView)
-        self.contentView = container
-
-        // Always-clickable independent non-activating panel for ×, ◎, and ✥ drag handle
-        let pillW: CGFloat = 76
-        let pillRect = CGRect(x: rect.minX + 8, y: rect.maxY - 30, width: pillW, height: 22)
-        let pill = NSPanel(
-            contentRect: pillRect,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        pill.level = .statusBar
-        pill.isOpaque = false
-        pill.backgroundColor = .clear
-        pill.hasShadow = true
-        pill.ignoresMouseEvents = false
-        pill.hidesOnDeactivate = false
-        pill.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
-        let pillView = NSView(frame: NSRect(x: 0, y: 0, width: pillW, height: 22))
-        pillView.wantsLayer = true
-        pillView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
-        pillView.layer?.cornerRadius = 11
-
-        let closeBtn = NSButton(title: "×", target: self, action: #selector(closeSelf))
-        closeBtn.bezelStyle = .circular
-        closeBtn.toolTip = "Close"
-        closeBtn.frame = NSRect(x: 3, y: 1, width: 20, height: 20)
-        pillView.addSubview(closeBtn)
-
-        let gBtn = NSButton(title: "◎", target: self, action: #selector(toggleClickThrough))
-        gBtn.bezelStyle = .circular
-        gBtn.toolTip = "Toggle Click-Through"
-        gBtn.frame = NSRect(x: 28, y: 1, width: 20, height: 20)
-        pillView.addSubview(gBtn)
-        self.ghostBtn = gBtn
-
-        let dragHandle = PinnedDragHandleView(frame: NSRect(x: 52, y: 1, width: 20, height: 20))
-        dragHandle.targetWindow = self
-        dragHandle.toolTip = "Drag to Move"
-        let dragLabel = NSTextField(labelWithString: "✥")
-        dragLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        dragLabel.textColor = .white.withAlphaComponent(0.9)
-        dragLabel.alignment = .center
-        dragLabel.frame = NSRect(x: 0, y: 2, width: 20, height: 18)
-        dragHandle.addSubview(dragLabel)
-        pillView.addSubview(dragHandle)
-
-        pill.contentView = pillView
-        self.controlsWindow = pill
-        pill.orderFront(nil)
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(syncControlsPosition),
-            name: NSWindow.didMoveNotification,
-            object: self
-        )
-    }
-
-    @objc private func syncControlsPosition() {
-        controlsWindow?.setFrameOrigin(NSPoint(x: frame.minX + 8, y: frame.maxY - 30))
-    }
-
-    @objc private func toggleClickThrough() {
-        clickThroughEnabled.toggle()
-        ignoresMouseEvents = clickThroughEnabled
-        alphaValue = clickThroughEnabled ? 0.65 : 1.0
-        ghostBtn?.contentTintColor = clickThroughEnabled ? .controlAccentColor : nil
-
-        if clickThroughEnabled {
-            if flagsMonitor == nil {
-                flagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-                    guard let self, self.clickThroughEnabled else { return }
-                    let optHeld = event.modifierFlags.contains(.option)
-                    DispatchQueue.main.async {
-                        self.ignoresMouseEvents = !optHeld
-                        self.alphaValue = optHeld ? 1.0 : 0.65
-                    }
-                }
-            }
-        } else {
-            removeFlagsMonitor()
-        }
-    }
-
-    private func removeFlagsMonitor() {
-        if let m = flagsMonitor {
-            NSEvent.removeMonitor(m)
-            flagsMonitor = nil
-        }
-    }
-
-    override var canBecomeKey: Bool { true }
-
-    override func scrollWheel(with event: NSEvent) {
-        if event.modifierFlags.contains(.option) {
-            alphaValue = max(0.25, min(1.0, alphaValue + event.scrollingDeltaY * 0.01))
-            return
-        }
-        let factor: CGFloat = event.scrollingDeltaY > 0 ? 1.05 : 0.95
-        currentZoom = max(0.25, min(3.0, currentZoom * factor))
-        let newW = baseSize.width * currentZoom
-        let newH = baseSize.height * currentZoom
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        let nextFrame = CGRect(x: center.x - newW / 2, y: center.y - newH / 2, width: newW, height: newH)
-        setFrame(nextFrame, display: true)
-        controlsWindow?.setFrameOrigin(NSPoint(x: nextFrame.minX + 8, y: nextFrame.maxY - 30))
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { // Esc
-            closeSelf()
-            return
-        }
-        super.keyDown(with: event)
-    }
-
-    @objc private func closeSelf() {
-        NotificationCenter.default.removeObserver(self)
-        removeFlagsMonitor()
-        if let pill = controlsWindow {
-            pill.orderOut(nil)
-            controlsWindow = nil
-        }
-        ScreenshotOverlayController.shared.removePinned(self)
-        orderOut(nil)
-    }
-}
-
 @MainActor
 final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
     static let shared = ScreenshotOverlayController()
@@ -215,6 +22,23 @@ final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
     private var editorWindow: NSWindow?
     private var pinnedWindows: [PinnedImageWindow] = []
     private var isDismissing: Bool = false
+    private var globalPinHotkeyMonitor: Any? = nil
+
+    private func ensureGlobalPinHotkeys() {
+        guard globalPinHotkeyMonitor == nil else { return }
+        globalPinHotkeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let mods = event.modifierFlags.intersection([.control, .option, .shift, .command])
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if chars == "p" && mods == [.control, .option] {
+                Task { @MainActor in self?.pinnedWindows.last?.toggleClickThrough() }
+            } else if chars == "p" && mods == [.control, .option, .shift] {
+                Task { @MainActor in
+                    let all = self?.pinnedWindows ?? []
+                    for w in all { w.closeSelf() }
+                }
+            }
+        }
+    }
 
     private let lastRectKey = "logid.screenshot.lastSelectionRect"
 
@@ -410,6 +234,7 @@ final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
     }
 
     func pinImage(_ img: NSImage, on screen: NSScreen) {
+        ensureGlobalPinHotkeys()
         let pin = PinnedImageWindow(image: img, screenFrame: screen.frame)
         pin.makeKeyAndOrderFront(nil)
         pinnedWindows.append(pin)

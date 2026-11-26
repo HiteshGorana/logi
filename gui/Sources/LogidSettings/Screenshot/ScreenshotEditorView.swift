@@ -427,6 +427,23 @@ struct ScreenshotEditorView: View {
                 .buttonStyle(BorderlessHoverButtonStyle())
                 .help("Copy to Clipboard (⌘C)")
 
+                Button {
+                    if let comp = AnnotationRenderer.renderComposite(
+                        baseImage: baseImage, annotations: store.annotations,
+                        beautify: store.beautify, exportScale: store.exportConfig.scale
+                    ), let scr = NSScreen.main {
+                        ScreenshotOverlayController.shared.pinImage(comp, on: scr)
+                    }
+                } label: {
+                    Image(systemName: "pin")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.85))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(BorderlessHoverButtonStyle())
+                .help("Pin Floating Image")
+                .accessibilityLabel("Pin Floating Image")
+
                 Button { shareComposite() } label: {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 12.5, weight: .medium))
