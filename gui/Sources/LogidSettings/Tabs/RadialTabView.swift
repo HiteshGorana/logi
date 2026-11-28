@@ -79,6 +79,39 @@ struct RadialTabView: View {
         }
     }
 
+    private static let trackpadTriggerOptions: [(id: String, label: String)] = [
+        ("none",               "None"),
+        ("tap_3",              "3-Finger Tap"),
+        ("tap_4",              "4-Finger Tap"),
+        ("click_3",            "3-Finger Click"),
+        ("click_4",            "4-Finger Click"),
+        ("tap_1_top_right",    "Top-Right Corner Tap"),
+        ("tap_1_top_left",     "Top-Left Corner Tap"),
+        ("tap_1_bottom_right", "Bottom-Right Corner Tap"),
+        ("tap_1_bottom_left",  "Bottom-Left Corner Tap"),
+        ("swipe_3_up",         "3-Finger Swipe Up"),
+        ("swipe_3_down",       "3-Finger Swipe Down"),
+    ]
+
+    private var currentTrackpadTrigger: String {
+        for opt in Self.trackpadTriggerOptions where opt.id != "none" {
+            if store.config.trackpadGestures[opt.id] == "radial_menu" {
+                return opt.id
+            }
+        }
+        return "none"
+    }
+
+    private func setTrackpadTrigger(_ key: String) {
+        for (k, v) in store.config.trackpadGestures where v == "radial_menu" {
+            store.config.trackpadGestures.removeValue(forKey: k)
+        }
+        if key != "none" {
+            store.config.trackpadEnabled = true
+            store.config.trackpadGestures[key] = "radial_menu"
+        }
+    }
+
     var body: some View {
         Form {
             // MARK: Hero Interactive Actions Ring Diagram
@@ -322,6 +355,28 @@ struct RadialTabView: View {
                         Text("Back Button").tag("back")
                         Text("Forward Button").tag("forward")
                         Text("Thumb Gesture Click").tag("gesture_click")
+                    }
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+
+                // Direct Trackpad Gesture Trigger
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Trackpad Gesture")
+                            .font(.body)
+                        Text("Trigger the Actions Ring from MacBook / Magic Trackpad (auto-enables Trackpad)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { currentTrackpadTrigger },
+                        set: { setTrackpadTrigger($0) }
+                    )) {
+                        ForEach(Self.trackpadTriggerOptions, id: \.id) { opt in
+                            Text(opt.label).tag(opt.id)
+                        }
                     }
                     .labelsHidden()
                     .frame(width: 170)
