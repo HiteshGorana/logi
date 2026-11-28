@@ -52,6 +52,31 @@ struct RadialTabView: View {
         return Array((rightCount..<n).reversed())
     }
 
+    private var currentMouseTrigger: String {
+        if store.config.btnModeShift == "radial_menu" { return "mode_shift" }
+        if store.config.btnMiddle == "radial_menu"    { return "middle" }
+        if store.config.btnBack == "radial_menu"      { return "back" }
+        if store.config.btnForward == "radial_menu"   { return "forward" }
+        if store.config.gestureClick == "radial_menu" { return "gesture_click" }
+        return "none"
+    }
+
+    private func setMouseTrigger(_ key: String) {
+        if store.config.btnModeShift == "radial_menu" { store.config.btnModeShift = "none" }
+        if store.config.btnMiddle == "radial_menu"    { store.config.btnMiddle = "none" }
+        if store.config.btnBack == "radial_menu"      { store.config.btnBack = "none" }
+        if store.config.btnForward == "radial_menu"   { store.config.btnForward = "none" }
+        if store.config.gestureClick == "radial_menu" { store.config.gestureClick = "none" }
+        switch key {
+        case "mode_shift":    store.config.btnModeShift = "radial_menu"
+        case "middle":        store.config.btnMiddle = "radial_menu"
+        case "back":          store.config.btnBack = "radial_menu"
+        case "forward":       store.config.btnForward = "radial_menu"
+        case "gesture_click": store.config.gestureClick = "radial_menu"
+        default: break
+        }
+    }
+
     var body: some View {
         Form {
             // MARK: Hero Interactive Actions Ring Diagram
@@ -199,7 +224,7 @@ struct RadialTabView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Global Hotkey")
                             .font(.body)
-                        Text("Also assignable as \"Radial Menu\" on any Mouse button or Trackpad gesture")
+                        Text("Keyboard shortcut to open the ring at cursor (e.g. opt+space)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -210,6 +235,30 @@ struct RadialTabView: View {
                         .font(.callout.monospaced())
                         .multilineTextAlignment(.trailing)
                         .frame(width: 140)
+                }
+
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("MX Mouse Button")
+                            .font(.body)
+                        Text("Bind any MX Master button directly to open the Actions Ring")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { currentMouseTrigger },
+                        set: { setMouseTrigger($0) }
+                    )) {
+                        Text("None").tag("none")
+                        Text("Mode Shift (Top)").tag("mode_shift")
+                        Text("Middle Click").tag("middle")
+                        Text("Back Button").tag("back")
+                        Text("Forward Button").tag("forward")
+                        Text("Thumb Gesture Click").tag("gesture_click")
+                    }
+                    .labelsHidden()
+                    .frame(width: 170)
                 }
 
                 if slices.indices.contains(selectedIndex) {
