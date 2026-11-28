@@ -41,8 +41,8 @@ enum SettingsTab: Int, CaseIterable, Identifiable {
         case .buttons:  return "button.horizontal.top.press.fill"
         case .keyboard: return "keyboard.fill"
         case .trackpad: return "rectangle.and.hand.point.up.left.filled"
-        case .tiling:   return "rectangle.split.2x2.fill"
-        case .bsp:      return "square.grid.2x2.fill"
+        case .tiling:   return "rectangle.lefthalf.inset.filled"
+        case .bsp:      return "rectangle.3.group.fill"
         case .daemon:   return "gearshape.2.fill"
         case .settings: return "slider.horizontal.3"
         }
