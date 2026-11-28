@@ -352,10 +352,19 @@ static void ax_set_frame(AXUIElementRef app, AXUIElementRef win, CGRect target, 
     AXValueRef pos_val = AXValueCreate(kAXValueCGPointType, &pt);
     AXValueRef sz_val  = AXValueCreate(kAXValueCGSizeType, &sz);
 
-    /* 2-pass StandardWindowMover: Size -> Position -> Size */
-    if (sz_val)  AXUIElementSetAttributeValue(win, kAXSizeAttribute, sz_val);
+    /* Pass 1: Position first (moves window onto target display), then Size */
     if (pos_val) AXUIElementSetAttributeValue(win, kAXPositionAttribute, pos_val);
     if (sz_val)  AXUIElementSetAttributeValue(win, kAXSizeAttribute, sz_val);
+
+    /* Cross-display DPI/bounds fix: if height/width/pos got clamped to old display, re-apply */
+    CGRect check;
+    if (ax_get_frame(win, &check) &&
+        (fabs(check.origin.x - pt.x) > 4.0 || fabs(check.origin.y - pt.y) > 4.0 ||
+         fabs(check.size.width - sz.width) > 4.0 || fabs(check.size.height - sz.height) > 4.0)) {
+        usleep(15000);
+        if (pos_val) AXUIElementSetAttributeValue(win, kAXPositionAttribute, pos_val);
+        if (sz_val)  AXUIElementSetAttributeValue(win, kAXSizeAttribute, sz_val);
+    }
 
     if (pos_val) CFRelease(pos_val);
     if (sz_val)  CFRelease(sz_val);
@@ -487,6 +496,22 @@ static CGRect display_usable_rect(CGDirectDisplayID disp) {
 static uint32_t get_displays(CGDirectDisplayID *list, uint32_t cap) {
     uint32_t count = 0;
     if (CGGetActiveDisplayList(cap, list, &count) != kCGErrorSuccess) return 0;
+    /* Sort left-to-right (tie-break top-to-bottom) for spatial next/prev display */
+    for (uint32_t i = 1; i < count; i++) {
+        CGDirectDisplayID key = list[i];
+        CGRect kb = CGDisplayBounds(key);
+        int j = (int)i - 1;
+        while (j >= 0) {
+            CGRect jb = CGDisplayBounds(list[j]);
+            if (jb.origin.x < kb.origin.x ||
+                (jb.origin.x == kb.origin.x && jb.origin.y <= kb.origin.y)) {
+                break;
+            }
+            list[j + 1] = list[j];
+            j--;
+        }
+        list[j + 1] = key;
+    }
     return count;
 }
 
@@ -520,6 +545,11 @@ static void tile_app_windows(AXUIElementRef app, CGRect scr, const double rects[
         ax_set_frame(app, w, target, scr);
     }
     CFRelease(wins_ref);
+}
+
+static bool rect_horiz_eq(CGRect a, CGRect b, double tol) {
+    return fabs(a.origin.x - b.origin.x) <= tol &&
+           fabs(a.size.width - b.size.width) <= tol;
 }
 
 bool tile_execute(tile_action_t action, int gap_px) {
@@ -556,6 +586,15 @@ bool tile_execute(tile_action_t action, int gap_px) {
     const tile_spec_t *sp = &k_specs[action];
     if (sp->is_grid) {
         CGRect target = grid_rect(scr, sp->fx, sp->fy, sp->fw, sp->fh, gap_px);
+        if (dcount > 1 && (action == TILE_RIGHT || action == TILE_LEFT) &&
+            rect_horiz_eq(cur, target, 24.0)) {
+            uint32_t next_i = (action == TILE_RIGHT)
+                                  ? (di + 1) % dcount
+                                  : (di + dcount - 1) % dcount;
+            scr = display_usable_rect(disps[next_i]);
+            const tile_spec_t *opp = &k_specs[action == TILE_RIGHT ? TILE_LEFT : TILE_RIGHT];
+            target = grid_rect(scr, opp->fx, opp->fy, opp->fw, opp->fh, gap_px);
+        }
         ax_set_frame(app, win, target, scr);
         CFRelease(win);
         CFRelease(app);
