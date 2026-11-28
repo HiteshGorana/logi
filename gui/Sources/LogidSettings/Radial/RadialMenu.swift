@@ -10,20 +10,26 @@ struct RadialSlice: Identifiable, Equatable {
         switch action {
         case "mission_control": return "rectangle.3.group"
         case "app_expose":      return "macwindow.on.rectangle"
-        case "space_next_loop": return "arrow.right.square"
+        case "space_next_loop": return "arrow.triangle.2.circlepath"
         case "space_left":      return "arrow.left.square"
         case "space_right":     return "arrow.right.square"
         case "screenshot":      return "camera.viewfinder"
         case "tile:left":       return "rectangle.lefthalf.inset.filled"
         case "tile:right":      return "rectangle.righthalf.inset.filled"
+        case "tile:top":        return "rectangle.tophalf.inset.filled"
+        case "tile:bottom":     return "rectangle.bottomhalf.inset.filled"
         case "tile:maximize":   return "arrow.up.left.and.arrow.down.right"
         case "tile:center":     return "rectangle.center.inset.filled"
+        case "tile:restore":    return "arrow.uturn.backward.square"
         case "volume_mute":     return "speaker.slash.fill"
         case "volume_up":       return "speaker.wave.3.fill"
         case "volume_down":     return "speaker.wave.1.fill"
         case "media_play":      return "playpause.fill"
         case "media_next":      return "forward.fill"
         case "media_prev":      return "backward.fill"
+        case "copy":            return "doc.on.doc"
+        case "paste":           return "doc.on.clipboard"
+        case "smartshift_toggle": return "dial.medium.fill"
         case "launchpad":       return "square.grid.3x3.fill"
         default:
             if action.hasPrefix("tile:") { return "rectangle.split.2x2" }
@@ -44,23 +50,50 @@ struct RadialSlice: Identifiable, Equatable {
         RadialSlice(label: "Play/Pause",   action: "media_play"),
     ]
 
-    static let catalog: [(label: String, action: String)] = [
-        ("Mission Control", "mission_control"),
-        ("App Exposé",      "app_expose"),
-        ("Cycle Spaces",    "space_next_loop"),
-        ("Screenshot",      "screenshot"),
-        ("Tile Left",       "tile:left"),
-        ("Tile Right",      "tile:right"),
-        ("Maximize Window", "tile:maximize"),
-        ("Center Window",   "tile:center"),
-        ("Volume Mute",     "volume_mute"),
-        ("Volume Up",       "volume_up"),
-        ("Volume Down",     "volume_down"),
-        ("Play / Pause",    "media_play"),
-        ("Next Track",      "media_next"),
-        ("Prev Track",      "media_prev"),
-        ("Launchpad",       "launchpad"),
+    struct CatalogGroup {
+        let title: String
+        let items: [(label: String, action: String)]
+    }
+
+    static let catalogGroups: [CatalogGroup] = [
+        CatalogGroup(title: "Spaces & Desktop", items: [
+            ("Mission Control", "mission_control"),
+            ("App Exposé",      "app_expose"),
+            ("Cycle Spaces",    "space_next_loop"),
+            ("Space Left",      "space_left"),
+            ("Space Right",     "space_right"),
+            ("Launchpad",       "launchpad"),
+        ]),
+        CatalogGroup(title: "Capture", items: [
+            ("Screenshot",      "screenshot"),
+        ]),
+        CatalogGroup(title: "Window Tiling", items: [
+            ("Tile Left",       "tile:left"),
+            ("Tile Right",      "tile:right"),
+            ("Top Half",        "tile:top"),
+            ("Bottom Half",     "tile:bottom"),
+            ("Maximize",        "tile:maximize"),
+            ("Center Window",   "tile:center"),
+            ("Restore Window",  "tile:restore"),
+        ]),
+        CatalogGroup(title: "Media & Audio", items: [
+            ("Mute",            "volume_mute"),
+            ("Volume Up",       "volume_up"),
+            ("Volume Down",     "volume_down"),
+            ("Play / Pause",    "media_play"),
+            ("Next Track",      "media_next"),
+            ("Prev Track",      "media_prev"),
+        ]),
+        CatalogGroup(title: "Quick Actions", items: [
+            ("Copy (⌘C)",       "copy"),
+            ("Paste (⌘V)",      "paste"),
+            ("Toggle SmartShift", "smartshift_toggle"),
+        ]),
     ]
+
+    static var catalog: [(label: String, action: String)] {
+        catalogGroups.flatMap(\.items)
+    }
 }
 
 // MARK: - Radial Wedge Shape
@@ -84,6 +117,7 @@ private struct RadialWedge: Shape {
 @MainActor
 private final class RadialMenuModel: ObservableObject {
     @Published var hoveredIndex: Int? = nil
+    @Published var appeared: Bool = false
 }
 
 // MARK: - Radial HUD View
@@ -94,10 +128,11 @@ private struct RadialMenuHUDView: View {
     let onSelect: (RadialSlice) -> Void
     let onCancel: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let size: CGFloat = 320
-    private let outerR: CGFloat = 128
-    private let innerR: CGFloat = 42
+    private let size: CGFloat = 336
+    private let outerR: CGFloat = 132
+    private let innerR: CGFloat = 46
 
     var body: some View {
         let count = max(1, slices.count)
@@ -110,36 +145,54 @@ private struct RadialMenuHUDView: View {
                 .frame(width: outerR * 2, height: outerR * 2)
                 .overlay(
                     Circle()
-                        .stroke(scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.12), lineWidth: 1)
+                        .stroke(
+                            scheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.12),
+                            lineWidth: 1
+                        )
                 )
-                .shadow(color: Color.black.opacity(0.28), radius: 18, y: 8)
+                .shadow(color: Color.black.opacity(scheme == .dark ? 0.45 : 0.24), radius: 22, y: 10)
 
-            // Slices
+            // Slices (hovered slice expands outward +5pt with crisp accent highlight)
             ForEach(Array(slices.enumerated()), id: \.element.id) { idx, slice in
                 let startDeg = -90.0 + Double(idx) * step - step / 2.0
                 let endDeg = startDeg + step
                 let midRad = (startDeg + step / 2.0) * .pi / 180.0
                 let isHot = model.hoveredIndex == idx
-                let labelR = (innerR + outerR) / 2.0 + 3.0
+                let sliceOuter = isHot ? outerR + 5.0 : outerR - 3.0
+                let labelR = (innerR + sliceOuter) * 0.5 + 2.0
 
                 RadialWedge(
                     startAngle: .degrees(startDeg + 1.0),
                     endAngle: .degrees(endDeg - 1.0),
-                    innerRadius: innerR + 2,
-                    outerRadius: outerR - 3
+                    innerRadius: innerR + 3,
+                    outerRadius: sliceOuter
                 )
-                .fill(isHot ? Color.accentColor.opacity(0.88) : Color.primary.opacity(scheme == .dark ? 0.05 : 0.03))
-                .animation(.easeOut(duration: 0.09), value: isHot)
+                .fill(
+                    isHot
+                        ? Color.accentColor.opacity(0.92)
+                        : Color.primary.opacity(scheme == .dark ? 0.06 : 0.035)
+                )
+                .overlay(
+                    RadialWedge(
+                        startAngle: .degrees(startDeg + 1.0),
+                        endAngle: .degrees(endDeg - 1.0),
+                        innerRadius: innerR + 3,
+                        outerRadius: sliceOuter
+                    )
+                    .stroke(isHot ? Color.white.opacity(0.28) : Color.clear, lineWidth: 1)
+                )
+                .shadow(color: isHot ? Color.accentColor.opacity(0.32) : .clear, radius: 8, y: 2)
+                .animation(reduceMotion ? nil : .spring(response: 0.16, dampingFraction: 0.78), value: isHot)
 
                 VStack(spacing: 3) {
                     Image(systemName: slice.symbol)
-                        .font(.system(size: isHot ? 16 : 14.5, weight: .semibold))
+                        .font(.system(size: isHot ? 17.5 : 15, weight: .semibold))
                         .foregroundStyle(isHot ? Color.white : Color.primary.opacity(0.88))
                     Text(slice.label)
                         .font(.system(size: 9.5, weight: isHot ? .semibold : .medium))
-                        .foregroundStyle(isHot ? Color.white : Color.primary.opacity(0.75))
+                        .foregroundStyle(isHot ? Color.white.opacity(0.95) : Color.primary.opacity(0.72))
                         .lineLimit(1)
-                        .frame(maxWidth: 64)
+                        .frame(maxWidth: 66)
                 }
                 .position(
                     x: size / 2.0 + cos(midRad) * labelR,
@@ -148,13 +201,31 @@ private struct RadialMenuHUDView: View {
                 .allowsHitTesting(false)
             }
 
-            // Center hub
+            // Directional pointer dot on center hub rim toward active slice
+            if let idx = model.hoveredIndex, slices.indices.contains(idx) {
+                let midRad = (-90.0 + Double(idx) * step) * .pi / 180.0
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 7, height: 7)
+                    .position(
+                        x: size / 2.0 + cos(midRad) * (innerR + 1.5),
+                        y: size / 2.0 + sin(midRad) * (innerR + 1.5)
+                    )
+                    .allowsHitTesting(false)
+            }
+
+            // Center hub showing full active slice label + key badge
             Circle()
-                .fill(scheme == .dark ? Color(white: 0.14).opacity(0.95) : Color(white: 0.98).opacity(0.96))
+                .fill(scheme == .dark ? Color(white: 0.13).opacity(0.96) : Color(white: 0.99).opacity(0.97))
                 .frame(width: innerR * 2, height: innerR * 2)
                 .overlay(
                     Circle()
-                        .stroke(scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10), lineWidth: 1)
+                        .stroke(
+                            model.hoveredIndex != nil
+                                ? Color.accentColor.opacity(0.45)
+                                : (scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)),
+                            lineWidth: 1.25
+                        )
                 )
                 .overlay(
                     VStack(spacing: 2) {
@@ -162,14 +233,19 @@ private struct RadialMenuHUDView: View {
                             Image(systemName: slices[idx].symbol)
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(Color.accentColor)
-                            Text("\(idx + 1)")
-                                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                            Text(slices[idx].label)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: innerR * 1.75)
+                            Text("Key \(idx + 1)")
+                                .font(.system(size: 8.5, weight: .medium).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         } else {
                             Image(systemName: "xmark")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.secondary)
-                            Text("Esc")
+                            Text("Cancel")
                                 .font(.system(size: 9.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
@@ -177,11 +253,20 @@ private struct RadialMenuHUDView: View {
                 )
         }
         .frame(width: size, height: size)
+        .scaleEffect(model.appeared ? 1.0 : 0.86)
+        .opacity(model.appeared ? 1.0 : 0.0)
+        .animation(reduceMotion ? nil : .spring(response: 0.16, dampingFraction: 0.80), value: model.appeared)
         .contentShape(Circle())
         .onContinuousHover { phase in
             switch phase {
             case .active(let pt):
-                model.hoveredIndex = sliceIndex(at: pt, count: count)
+                let next = sliceIndex(at: pt, count: count)
+                if next != model.hoveredIndex {
+                    model.hoveredIndex = next
+                    if next != nil {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    }
+                }
             case .ended:
                 model.hoveredIndex = nil
             }
@@ -199,14 +284,13 @@ private struct RadialMenuHUDView: View {
         let dx = pt.x - size / 2.0
         let dy = pt.y - size / 2.0
         let dist = hypot(dx, dy)
-        guard dist >= innerR && dist <= outerR + 12 else { return nil }
+        guard dist >= innerR && dist <= outerR + 18 else { return nil }
         var deg = atan2(dy, dx) * 180.0 / .pi + 90.0
         let step = 360.0 / Double(count)
         deg += step / 2.0
         while deg < 0 { deg += 360.0 }
         while deg >= 360.0 { deg -= 360.0 }
-        let idx = Int(deg / step) % count
-        return idx
+        return Int(deg / step) % count
     }
 }
 
@@ -225,7 +309,8 @@ final class RadialMenuController: NSObject {
     func start() {
         slices = Self.loadSlicesFromConfig()
         model.hoveredIndex = nil
-        let hudSize: CGFloat = 320
+        model.appeared = false
+        let hudSize: CGFloat = 336
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
         let vis = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -260,6 +345,10 @@ final class RadialMenuController: NSObject {
         p.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
         self.panel = p
+
+        DispatchQueue.main.async {
+            self.model.appeared = true
+        }
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] ev in
             guard let self else { return ev }
@@ -301,7 +390,6 @@ final class RadialMenuController: NSObject {
             return
         }
 
-        // Yield focus back to previous window before running tiling / actions
         NSApp.hide(nil)
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.04) {
             Self.runAction(slice.action)

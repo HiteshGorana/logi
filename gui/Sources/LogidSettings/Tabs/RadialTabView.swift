@@ -21,10 +21,12 @@ struct RadialTabView: View {
     @ObservedObject var store: ConfigStore
     @State private var hoveredIndex: Int? = nil
     @State private var selectedIndex: Int = 0
+    @State private var isRecordingHotkey: Bool = false
+    @State private var keyMonitor: Any? = nil
 
-    private let ringSize: CGFloat = 176
-    private let outerR: CGFloat = 84
-    private let innerR: CGFloat = 30
+    private let ringSize: CGFloat = 186
+    private let outerR: CGFloat = 86
+    private let innerR: CGFloat = 33
     private let columnWidth: CGFloat = 188
     private let pillHeight: CGFloat = 32
     private let pillGap: CGFloat = 10
@@ -83,7 +85,7 @@ struct RadialTabView: View {
             Section {
                 VStack(spacing: 10) {
                     ZStack {
-                        // 1. Crisp leader lines from pill inner edges to slice outer edges
+                        // 1. Leader lines from pill inner edges to slice outer edges
                         GeometryReader { geo in
                             Canvas { ctx, _ in
                                 let cx = geo.size.width * 0.5
@@ -118,7 +120,7 @@ struct RadialTabView: View {
                                     path.addLine(to: end)
 
                                     let color = hot
-                                        ? Color.accentColor.opacity(0.80)
+                                        ? Color.accentColor.opacity(0.82)
                                         : Color.primary.opacity(0.14)
                                     ctx.stroke(path, with: .color(color), lineWidth: hot ? 1.5 : 1.0)
                                 }
@@ -135,11 +137,11 @@ struct RadialTabView: View {
                             }
                             .frame(width: columnWidth)
 
-                            Spacer(minLength: 12)
+                            Spacer(minLength: 10)
 
                             interactiveRingView
 
-                            Spacer(minLength: 12)
+                            Spacer(minLength: 10)
 
                             VStack(spacing: pillGap) {
                                 ForEach(rightIndices, id: \.self) { idx in
@@ -151,19 +153,45 @@ struct RadialTabView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 228, maxHeight: 228)
 
-                    HStack(spacing: 10) {
-                        Text("Actions Ring · click any pill or slice to assign action")
+                    // Action bar below diagram
+                    HStack(spacing: 8) {
+                        Text("Hover or click any slice · reorder or assign actions")
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
                         Spacer()
+
+                        // Reorder selected slice counter-clockwise / clockwise
+                        if slices.count > 1, slices.indices.contains(selectedIndex) {
+                            HStack(spacing: 2) {
+                                Button {
+                                    moveSelectedSlice(by: -1)
+                                } label: {
+                                    Image(systemName: "arrow.counterclockwise")
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help("Move slice \(selectedIndex + 1) counter-clockwise")
+
+                                Button {
+                                    moveSelectedSlice(by: 1)
+                                } label: {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help("Move slice \(selectedIndex + 1) clockwise")
+                            }
+                        }
 
                         if slices.count < 8 {
                             Button {
                                 store.config.radialSlices.append(RadialSlice(label: "New", action: "mission_control"))
                                 selectedIndex = store.config.radialSlices.count - 1
                             } label: {
-                                Label("Add Slice", systemImage: "plus")
+                                Label("Add", systemImage: "plus")
                                     .font(.caption.weight(.medium))
                             }
                             .buttonStyle(.bordered)
@@ -220,23 +248,61 @@ struct RadialTabView: View {
                     }
                 }
 
+                // Click-to-record Global Hotkey
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Global Hotkey")
                             .font(.body)
-                        Text("Keyboard shortcut to open the ring at cursor (e.g. opt+space)")
+                        Text("Click to record any shortcut (Esc to cancel)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    TextField("", text: $store.config.radialShortcut, prompt: Text("opt+space"))
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .font(.callout.monospaced())
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 140)
+                    HStack(spacing: 6) {
+                        Button {
+                            toggleHotkeyRecording()
+                        } label: {
+                            HStack(spacing: 5) {
+                                if isRecordingHotkey {
+                                    Circle().fill(Color.red).frame(width: 6, height: 6)
+                                    Text("Press keys…")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(Color.accentColor)
+                                } else {
+                                    Text(formatShortcutDisplay(store.config.radialShortcut))
+                                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+                            .padding(.horizontal, 11)
+                            .frame(minWidth: 112, minHeight: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(isRecordingHotkey ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(isRecordingHotkey ? Color.accentColor : Color.primary.opacity(0.16), lineWidth: isRecordingHotkey ? 1.5 : 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        if !store.config.radialShortcut.isEmpty && store.config.radialShortcut != "none" {
+                            Button {
+                                stopHotkeyRecording()
+                                store.config.radialShortcut = "none"
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Clear global hotkey")
+                        }
+                    }
                 }
 
+                // Direct MX Master Mouse Button Trigger
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("MX Mouse Button")
@@ -290,6 +356,9 @@ struct RadialTabView: View {
         .onAppear {
             if selectedIndex >= slices.count { selectedIndex = 0 }
         }
+        .onDisappear {
+            stopHotkeyRecording()
+        }
     }
 
     // MARK: - Interactive Ring
@@ -297,7 +366,6 @@ struct RadialTabView: View {
     private var interactiveRingView: some View {
         let count = max(1, slices.count)
         let step = 360.0 / Double(count)
-        let iconR = (innerR + outerR) * 0.5
 
         return ZStack {
             Circle()
@@ -314,18 +382,21 @@ struct RadialTabView: View {
                 let endDeg = startDeg + step
                 let midRad = (startDeg + step / 2.0) * .pi / 180.0
                 let hot = isHighlighted(idx)
+                let sliceOuter = hot ? outerR + 3.0 : outerR - 3.0
+                let iconR = (innerR + sliceOuter) * 0.5
 
                 RadialDiagramWedge(
                     startAngle: .degrees(startDeg + 1.2),
                     endAngle: .degrees(endDeg - 1.2),
                     innerRadius: innerR + 2,
-                    outerRadius: outerR - 3
+                    outerRadius: sliceOuter
                 )
-                .fill(hot ? Color.accentColor.opacity(0.85) : Color.primary.opacity(0.05))
+                .fill(hot ? Color.accentColor.opacity(0.88) : Color.primary.opacity(0.05))
+                .animation(.easeOut(duration: 0.10), value: hot)
                 .allowsHitTesting(false)
 
                 Image(systemName: slice.symbol)
-                    .font(.system(size: hot ? 14 : 12.5, weight: .semibold))
+                    .font(.system(size: hot ? 14.5 : 12.5, weight: .semibold))
                     .foregroundStyle(hot ? Color.white : Color.primary.opacity(0.78))
                     .position(
                         x: ringSize * 0.5 + cos(midRad) * iconR,
@@ -334,22 +405,25 @@ struct RadialTabView: View {
                     .allowsHitTesting(false)
             }
 
+            // Center hub showing active slice icon + short label
             Circle()
                 .fill(Color(nsColor: .windowBackgroundColor))
                 .frame(width: innerR * 2, height: innerR * 2)
                 .overlay(
                     Circle()
-                        .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                        .stroke(activeIndex != nil ? Color.accentColor.opacity(0.4) : Color.primary.opacity(0.14), lineWidth: 1)
                 )
                 .overlay(
                     VStack(spacing: 1) {
                         if let idx = activeIndex, slices.indices.contains(idx) {
                             Image(systemName: slices[idx].symbol)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(Color.accentColor)
-                            Text("\(idx + 1)")
-                                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            Text(slices[idx].label)
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: innerR * 1.75)
                         }
                     }
                 )
@@ -379,7 +453,7 @@ struct RadialTabView: View {
         let dx = pt.x - ringSize * 0.5
         let dy = pt.y - ringSize * 0.5
         let dist = hypot(dx, dy)
-        guard dist >= innerR && dist <= outerR + 4 else { return nil }
+        guard dist >= innerR && dist <= outerR + 6 else { return nil }
         var deg = atan2(dy, dx) * 180.0 / .pi + 90.0
         let step = 360.0 / Double(count)
         deg += step * 0.5
@@ -388,7 +462,7 @@ struct RadialTabView: View {
         return Int(deg / step) % count
     }
 
-    // MARK: - Pill Dropdown (Overlay Pattern — Preserves Full Styling Inside .formStyle(.grouped))
+    // MARK: - Grouped Pill Dropdown
 
     private func slicePillControl(idx: Int) -> some View {
         let slice = slices[idx]
@@ -428,19 +502,23 @@ struct RadialTabView: View {
         )
         .overlay(
             Menu {
-                ForEach(RadialSlice.catalog, id: \.action) { item in
-                    Button {
-                        store.config.radialSlices[idx].action = item.action
-                        if store.config.radialSlices[idx].label == "New" ||
-                            RadialSlice.catalog.contains(where: { $0.label == store.config.radialSlices[idx].label }) {
-                            store.config.radialSlices[idx].label = item.label
-                        }
-                        selectedIndex = idx
-                    } label: {
-                        HStack {
-                            Text(item.label)
-                            if slice.action == item.action {
-                                Image(systemName: "checkmark")
+                ForEach(RadialSlice.catalogGroups, id: \.title) { group in
+                    Section(group.title) {
+                        ForEach(group.items, id: \.action) { item in
+                            Button {
+                                store.config.radialSlices[idx].action = item.action
+                                if store.config.radialSlices[idx].label == "New" ||
+                                    RadialSlice.catalog.contains(where: { $0.label == store.config.radialSlices[idx].label }) {
+                                    store.config.radialSlices[idx].label = item.label
+                                }
+                                selectedIndex = idx
+                            } label: {
+                                HStack {
+                                    Text(item.label)
+                                    if slice.action == item.action {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
                             }
                         }
                     }
@@ -454,6 +532,99 @@ struct RadialTabView: View {
         .onHover { inside in
             hoveredIndex = inside ? idx : (hoveredIndex == idx ? nil : hoveredIndex)
         }
+    }
+
+    // MARK: - Helpers
+
+    private func moveSelectedSlice(by delta: Int) {
+        let n = store.config.radialSlices.count
+        guard n > 1, store.config.radialSlices.indices.contains(selectedIndex) else { return }
+        let target = (selectedIndex + delta + n) % n
+        withAnimation(.easeInOut(duration: 0.14)) {
+            store.config.radialSlices.swapAt(selectedIndex, target)
+            selectedIndex = target
+        }
+    }
+
+    private func toggleHotkeyRecording() {
+        if isRecordingHotkey {
+            stopHotkeyRecording()
+        } else {
+            isRecordingHotkey = true
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { ev in
+                if ev.keyCode == 53 {
+                    stopHotkeyRecording()
+                    return nil
+                }
+                if let spec = shortcutSpec(from: ev) {
+                    store.config.radialShortcut = spec
+                    stopHotkeyRecording()
+                }
+                return nil
+            }
+        }
+    }
+
+    private func stopHotkeyRecording() {
+        isRecordingHotkey = false
+        if let m = keyMonitor {
+            NSEvent.removeMonitor(m)
+            keyMonitor = nil
+        }
+    }
+
+    private func shortcutSpec(from event: NSEvent) -> String? {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        var parts: [String] = []
+        if flags.contains(.control) { parts.append("ctrl") }
+        if flags.contains(.option)  { parts.append("opt") }
+        if flags.contains(.shift)   { parts.append("shift") }
+        if flags.contains(.command) { parts.append("cmd") }
+        guard !parts.isEmpty else { return nil }
+
+        let keyName: String?
+        switch event.keyCode {
+        case 36: keyName = "return"
+        case 48: keyName = "tab"
+        case 49: keyName = "space"
+        case 51: keyName = "delete"
+        case 123: keyName = "left"
+        case 124: keyName = "right"
+        case 125: keyName = "down"
+        case 126: keyName = "up"
+        default:
+            let ch = event.charactersIgnoringModifiers?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            keyName = ch.count == 1 ? ch : nil
+        }
+        guard let keyName else { return nil }
+        parts.append(keyName)
+        return parts.joined(separator: "+")
+    }
+
+    private func formatShortcutDisplay(_ spec: String) -> String {
+        let trimmed = spec.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty || trimmed == "none" { return "Click to record" }
+        let parts = trimmed.split(separator: "+").map(String.init)
+        var mods: [String] = []
+        var key = ""
+        for p in parts {
+            switch p {
+            case "ctrl", "control": mods.append("⌃")
+            case "opt", "alt", "option": mods.append("⌥")
+            case "shift": mods.append("⇧")
+            case "cmd", "command": mods.append("⌘")
+            case "space": key = "Space"
+            case "return", "enter": key = "↩"
+            case "tab": key = "⇥"
+            case "delete", "backspace": key = "⌫"
+            case "left": key = "←"
+            case "right": key = "→"
+            case "up": key = "↑"
+            case "down": key = "↓"
+            default: key = p.uppercased()
+            }
+        }
+        return mods.isEmpty ? key : mods.joined(separator: " ") + " + " + key
     }
 
     private func rowY(position: Int, total: Int, height: CGFloat) -> CGFloat {
