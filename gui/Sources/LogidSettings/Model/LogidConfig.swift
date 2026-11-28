@@ -112,11 +112,17 @@ struct LogidConfig: Equatable {
 
     // [daemon]
     var menubarEnabled: Bool = false
+
+    // [radial]
+    var radialEnabled: Bool = false
+    var radialShortcut: String = "opt+space"
+    var radialSlices: [RadialSlice] = RadialSlice.defaults
 }
 
 enum ActionCatalog {
     static let all: [(id: String, label: String)] = [
         ("none", "None"),
+        ("radial_menu", "Radial Menu"),
         ("launchpad", "Launchpad"),
         ("mission_control", "Mission Control"),
         ("app_expose", "App Exposé"),

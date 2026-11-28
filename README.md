@@ -1,82 +1,90 @@
-# logid-c
+# Logid (`logid-c`)
 
-A lightweight (~145 KB), zero-dependency **C11** macOS background daemon, `btop`-style config TUI, and optional native **SwiftUI Settings GUI** (`gui/`) that unifies:
-- **Logitech MX Master & MX Keys** hardware control over HID++ 2.0 (replaces `OpenLogi.app`)
-- **macOS Window Tiling & Drag-to-Edge Snap Areas** with translucent preview overlay (replaces `Rectangle Pro.app`)
-- **Automatic BSP & Stack Window Tiling** with keyboard navigation (replaces SIP-enabled `yabai` + `skhd`)
-- **MacBook / Magic Trackpad Multitouch Gestures** via `MultitouchSupport.framework` (replaces `Multitouch.app`)
+An open-source, ultra-lightweight (~180 KB daemon binary, **~3.5–6.3 MB RAM**), zero-dependency **C11** macOS background daemon paired with a native **SwiftUI** app (`Logid.app`) and `btop`-style terminal UI.
 
-Built directly on macOS system frameworks (`IOKit`, `CoreFoundation`, `CoreGraphics`, `ApplicationServices`, lazy-loaded `AppKit`).
+Built as a **modular suite of essential macOS mini-apps** — enable only what you use. **Disabled modules cost zero CPU and zero RAM** (no event-tap subscriptions, no background timers, no framework loading).
+
+Replaces 5+ heavy Electron/background apps with one tiny native macOS utility:
+- **Logitech MX Master & MX Keys** HID++ 2.0 control *(replaces Logi Options+ / OpenLogi)*
+- **Window Tiling & Drag-to-Edge Snap Areas** with multi-monitor traversal *(replaces Rectangle Pro)*
+- **Automatic BSP & Stack Window Tiling** with keyboard navigation *(replaces SIP-enabled yabai + skhd)*
+- **MacBook / Magic Trackpad Multitouch Gestures** *(replaces Multitouch / BetterTouchTool)*
+- **On-Demand Screenshot Capture & Annotation Editor** *(replaces Shottr / CleanShot basic capture — 0 MB RAM until triggered)*
+
+Built directly on macOS system frameworks (`IOKit`, `CoreFoundation`, `CoreGraphics`, `ApplicationServices`, lazy-loaded `AppKit`, `Vision`). Zero third-party dependencies.
+
+---
 
 ## Features
 
 ### 1. Logitech MX Master & MX Keys (HID++ 2.0)
 - **Transports**: Bluetooth Low Energy (`0xFF43`), USB, Logi Bolt (`0xC548`), Unifying (`0xC52B`)
-- **MX Master**: DPI (`0x2201`), SmartShift / SmartShift Enhanced (`0x2110` / `0x2111`), mouse-only hardware scroll reversal (`0x2121`, trackpad untouched), Thumb Wheel → macOS Volume Up/Down (`0x2150` + `CGEventTap`), ReprogControlsV4 (`0x1B04`) button diversion & RawXY thumb-button swipe gestures, `space_next_loop` desktop cycling
-- **MX Keys**: Fn-Lock (`0x40A3` / `0x40A2` / `0x40A0`), Backlight (`0x1982` / `0x1983`), OS Layout (`0x4531`), Disable Keys (`0x4521`)
+- **MX Master**: DPI (`0x2201`), SmartShift / SmartShift Enhanced (`0x2110` / `0x2111`), mouse-only hardware scroll reversal (`0x2121`, trackpad untouched), Thumb Wheel → macOS Volume (`0x2150` + `CGEventTap`), ReprogControlsV4 (`0x1B04`) button diversion & RawXY thumb-button gestures, multi-monitor active-display `space_next_loop` desktop cycling
+- **MX Keys / MX Keys S**: Fn-Lock (`0x40A3` / `0x40A2` / `0x40A0`), Backlight (`0x1982` / `0x1983`), macOS OS Layout (`0x4531`), Disable Keys (`0x4521`), custom F-key remaps
 - **Lifecycle**: Hotplug & sleep/wake auto-reapply, clean button un-divert on exit
 
-### 2. Window-Tiling Manager & Snap Areas
-- **95+ Tiling Actions** via `AXUIElement` (with `AXEnhancedUserInterface` workaround for Chrome/Electron/VS Code, 2-pass `Size → Position → Size`, and `BestEffort` screen-bounds clamping):
-  - **Maximize**: `maximize` (`⌃⌥↩`), `almost_maximize`, `maximize_height` (`⌃⌥⇧↑`)
-  - **Halves**: `left` (`⌃⌥←`), `right` (`⌃⌥→`), `center`, `top` (`⌃⌥↑`), `bottom` (`⌃⌥↓`)
-  - **Corners**: `top_left` (`⌃⌥U`), `top_right` (`⌃⌥I`), `bottom_left` (`⌃⌥J`), `bottom_right` (`⌃⌥K`)
-  - **Thirds, Fourths, Fifths, Sixths, Eighths, Ninths, Fill**: `first_third` (`⌃⌥D`) + full grid layouts
-  - **Display & Space**: `next_display`, `prev_display`, `next_display_centered` (`⌃⌥⌘→`), `prev_display_centered` (`⌃⌥⌘←`), `next_space`, `prev_space`
-  - **Snap, Size, Other, Multi-Window**: `larger` (`⌃⌥=`), `smaller` (`⌃⌥-`), `move_to_center` (`⌃⌥C`), `restore` (`⌃⌥⌫`), `last`, `left_and_right`, `corner_tiles`, `thirds_tiles`, `cascade_app`, etc.
-- **Drag-to-Edge Snap Areas**: Drag any window to a screen edge or corner to see a translucent Apple-blue preview rectangle and release to snap.
-- **Automatic BSP & Stack Tiling (`[bsp]`, off by default)**: Optional `yabai` + `skhd`-style automatic window manager with per-display binary space partitioning (`bsp`), `stack`, and `float` layouts, configurable outer padding, inner `window_gap`, `split_ratio`, `float_apps` exclusions, and built-in hotkeys (`opt+h/j/k/l` focus, `opt+shift+h/j/k/l` swap, `opt+r` rotate, `opt+shift+0` balance, `opt+shift+=/−` resize, `opt+t` toggle float, `opt+m` cycle layout, `opt+n/p` stack next/prev).
+### 2. Window Tiling & Drag-to-Edge Snap Areas
+- **95+ Tiling Actions** via `AXUIElement` (with `AXEnhancedUserInterface` workaround for Chrome/Electron/VS Code and 2-pass cross-display resize):
+  - **Halves & Multi-Monitor Traversal**: `left` (`⌃⌥←`), `right` (`⌃⌥→`) — repeating `left`/`right` seamlessly traverses across attached displays
+  - **Maximize, Corners, Thirds, Fourths, Grid, Center, Restore**: `maximize` (`⌃⌥↩`), `top_left`/`top_right`/`bottom_left`/`bottom_right` (`⌃⌥U/I/J/K`), `first_third` (`⌃⌥D`), `larger`/`smaller` (`⌃⌥=/−`), `move_to_center` (`⌃⌥C`), `restore` (`⌃⌥⌫`)
+- **Drag-to-Edge Snap Areas**: Drag any window to a screen edge/corner for a translucent Apple-blue preview and release to snap.
+- **Automatic BSP & Stack Tiling (`[bsp]`, optional)**: Per-display binary space partitioning (`bsp`), `stack`, and `float` layouts with configurable padding, `window_gap`, `split_ratio`, `float_apps`, and vim-style hotkeys (`opt+h/j/k/l` focus, `opt+shift+h/j/k/l` swap, `opt+r` rotate, `opt+t` float, `opt+m` cycle layout).
 
 ### 3. Trackpad Multitouch Gestures
-- **48 Gestures** (One, Two, Three, and Four Touch):
-  - Corner taps & clicks (`tap_1_*`, `click_1_*`)
-  - 2-finger left-edge swipe (`swipe_2_left_edge`) & TipTaps (`rest_1_tap_1_*`, `rest_2_tap_1_*`, `rest_3_tap_1_*`)
-  - 3-finger & 4-finger clicks (`click_3` defaults to `middle_click`, `click_4`), taps (`tap_3`, `tap_4`), swipes (`swipe_3_*`, `swipe_4_*`), and rest-keep-1 slides (`rest_3_keep_1*`, `rest_4_keep_1*`)
+- **48 Gestures** via lazy-loaded `MultitouchSupport.framework`: corner taps/clicks, 2-finger edge swipes, TipTaps, 3-finger & 4-finger clicks (`click_3` → `middle_click`), taps (`tap_3` → `mission_control`), and swipes.
 
-### 4. Interactive `btop`-Style TUI (`--ui`)
-- Multi-pane terminal UI with live battery/DPI meters, **6 tabs** (`1 Mouse`, `2 Gestures`, `3 Buttons`, `4 Keyboard`, `5 Tiling`, `6 Trackpad`), contextual Inspector, and `btop-dark` / `btop-light` themes (`t` to toggle).
+### 4. On-Demand Screenshot Capture & Annotation Editor (`⌘⇧X`)
+- Spawned only when triggered — **0 MB RAM while idle**.
+- Area/window/scrolling/GIF capture, unified toolbar annotation editor (arrows, shapes, blur/pixelate, callouts, text, crop + auto-crop borders), Vision OCR copy, and export popover (PNG/JPG/WebP, live size estimate, 1x/2x/custom scale, presets).
 
-### 5. Native SwiftUI Settings GUI (`gui/`)
-- Zero-dependency SwiftPM macOS 13+ app with **9 tabs** (`Mouse`, `Gestures`, `Buttons`, `Keyboard`, `Trackpad`, `Tiling`, `BSP`, `Daemon`, `Settings`).
-- Live device & battery status, interactive mouse/keyboard/trackpad diagrams, `⌘F` search, undo/redo, unsaved-changes diff popover, System / Light / Dark themes, and config import/export/validation.
+### 5. Unified `Logid.app` + Native SwiftUI GUI + `btop`-Style TUI
+- **Single self-contained `Logid.app`**: Bundles both the SwiftUI Settings/Screenshot app and the tiny C daemon (`Contents/MacOS/logid`), auto-seeds `~/.config/logid-c/config.ini`, prompts to install to `/Applications/Logid.app`, and manages its own `launchd` LaunchAgent.
+- **Menu Bar Dropdown** (optional): Battery + layout indicator with quick **Open Settings…**, **Capture Area**, and **Quit Logid Daemon**.
+- **Interactive Terminal TUI (`--ui`)**: Zero-dependency `termios` + TrueColor `btop`-style 6-tab config editor.
+
+---
 
 ## Quick Start
 
-### Build
+### Build & Run Unified App
 ```bash
-make                              # C11 daemon -> build/logid (-Os, dead_strip, strip -x, signed with "Logid-C Dev")
-cd gui && swift build -c release  # Optional SwiftUI Settings GUI -> gui/.build/release/LogidSettings
+make app                  # Builds C daemon + AppIcon.icns + SwiftUI GUI -> build/Logid.app
+open build/Logid.app      # Opens Settings (prompts to install to /Applications/Logid.app)
 ```
 
-### Usage
+### CLI & Daemon Commands
 ```bash
-./build/logid --list                                # Devices, battery, DPI, SmartShift, wheel state
-./build/logid --features                            # + full HID++ 2.0 feature table
-./build/logid --ui [-c config.ini.example]          # Launch btop-style config UI
-./gui/.build/release/LogidSettings                  # Launch native SwiftUI Settings GUI
-./build/logid --tile left                           # One-shot window tiling action
-./build/logid --bsp reflow                          # One-shot BSP/Stack tiling action
-./build/logid --apply  -c config.ini.example        # One-shot hardware apply
-./build/logid --daemon -c config.ini.example        # Foreground daemon (Ctrl+C to stop)
+make                                         # Build bare C11 daemon -> build/logid
+./build/logid --list                         # Devices, battery, DPI, SmartShift, wheel state
+./build/logid --features                     # + full HID++ 2.0 feature table
+./build/logid --ui [-c config.ini.example]   # Launch btop-style config TUI
+./build/logid --tile left                    # One-shot window tiling action
+./build/logid --bsp reflow                   # One-shot BSP/Stack tiling action
+./build/logid --apply -c config.ini.example  # One-shot hardware apply
+./build/logid --daemon                       # Foreground daemon (Ctrl+C to stop)
 ```
 
-### Install as a Background Service (`launchd`)
+### Install / Uninstall from CLI
 ```bash
-# Recommended: install as signed /Applications/Logid.app (no Dock icon) + /usr/local/bin/logid symlink
-make install-app
-make uninstall-app
-
-# Or bare binary only (/usr/local/bin/logid)
-make install
-make uninstall
+make install-app      # Installs /Applications/Logid.app + /usr/local/bin/logid + LaunchAgent
+make uninstall-app    # Removes app, symlink, and LaunchAgent
 ```
-Logs are written to `/tmp/logid-c.log` and `/tmp/logid-c.err` with timestamps (`HH:MM:SS INFO [subsys] ...`).
+Logs are written to `~/Library/Logs/logid-c.log` and `~/Library/Logs/logid-c.err` (timestamps `HH:MM:SS INFO [subsys] ...`).
+
+---
 
 ## Configuration (`~/.config/logid-c/config.ini`)
-See [config.ini.example](config.ini.example) for a complete template covering `[mx_master]`, `[mx_keys]`, `[gestures]`, `[buttons]`, `[tiling]`, `[trackpad]`, and `[bsp]`.
+Auto-created on first launch of `Logid.app` from [config.ini.example](config.ini.example). Covers `[mx_master]`, `[mx_keys]`, `[mx_keys_remap]`, `[gestures]`, `[buttons]`, `[tiling]`, `[trackpad]`, `[bsp]`, and `[daemon]`.
 
 ### Available Actions (Buttons, Mouse Gestures & Trackpad)
-`mission_control`, `app_expose`, `space_left`, `space_right`, `space_next_loop`, `browser_back`, `browser_forward`, `copy`, `paste`, `smartshift_toggle`, `volume_up`, `volume_down`, `volume_mute`, `media_play`, `media_next`, `media_prev`, `middle_click`, `none`
+`mission_control`, `app_expose`, `space_left`, `space_right`, `space_next_loop`, `browser_back`, `browser_forward`, `copy`, `paste`, `smartshift_toggle`, `volume_up`, `volume_down`, `volume_mute`, `media_play`, `media_next`, `media_prev`, `middle_click`, `launchpad`, `none`
+
+---
 
 ## macOS Permissions
-Grant **Accessibility** and **Input Monitoring** (System Settings → Privacy & Security) to `/Applications/Logid.app` (after `make install-app`) or `build/logid` when running locally. Because `make` signs every build with the local `Logid-C Dev` certificate (`com.logid-c.agent`), TCC grants persist across rebuilds.
+Grant in **System Settings → Privacy & Security** for `Logid.app`:
+- **Accessibility**: Window tiling, snap areas, global hotkeys, Space cycling
+- **Input Monitoring**: Logitech HID++ mouse & keyboard control
+- **Screen Recording**: Area screenshot capture & editor
+
+The **Daemon** tab in `Logid.app` shows live permission status with one-click deep links to each pane.

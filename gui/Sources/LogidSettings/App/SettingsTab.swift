@@ -8,14 +8,15 @@ enum SettingsTab: Int, CaseIterable, Identifiable {
     case trackpad = 5
     case tiling = 6
     case bsp = 7
-    case daemon = 8
-    case settings = 9
+    case radial = 8
+    case daemon = 9
+    case settings = 10
 
     var id: Int { rawValue }
 
     var isSystemTab: Bool {
         switch self {
-        case .tiling, .bsp, .daemon, .settings: return true
+        case .tiling, .bsp, .radial, .daemon, .settings: return true
         default: return false
         }
     }
@@ -29,6 +30,7 @@ enum SettingsTab: Int, CaseIterable, Identifiable {
         case .trackpad: return "Trackpad"
         case .tiling:   return "Tiling"
         case .bsp:      return "BSP"
+        case .radial:   return "Radial"
         case .daemon:   return "Daemon"
         case .settings: return "Settings"
         }
@@ -43,6 +45,7 @@ enum SettingsTab: Int, CaseIterable, Identifiable {
         case .trackpad: return "rectangle.and.hand.point.up.left.filled"
         case .tiling:   return "rectangle.lefthalf.inset.filled"
         case .bsp:      return "rectangle.3.group.fill"
+        case .radial:   return "target"
         case .daemon:   return "gearshape.2.fill"
         case .settings: return "slider.horizontal.3"
         }

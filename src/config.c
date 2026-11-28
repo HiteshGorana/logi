@@ -181,6 +181,12 @@ bool config_load(logid_config_t *cfg, const char *path) {
             }
         } else if (strcasecmp(section, "daemon") == 0) {
             if (strcasecmp(key, "menubar") == 0) cfg->menubar_enabled = parse_bool(val);
+        } else if (strcasecmp(section, "radial") == 0) {
+            if (strcasecmp(key, "enabled") == 0) {
+                cfg->radial_enabled = parse_bool(val);
+            } else if (strcasecmp(key, "shortcut") == 0) {
+                tile_parse_shortcut(val, &cfg->radial_shortcut);
+            }
         }
     }
 

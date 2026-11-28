@@ -23,8 +23,12 @@ typedef enum {
     ACTION_MEDIA_PREV,
     ACTION_MIDDLE_CLICK,
     ACTION_LAUNCHPAD,
+    ACTION_RADIAL_MENU,
     ACTION_COUNT,
 } action_kind_t;
+
+/* Register callback invoked when ACTION_RADIAL_MENU fires. */
+void inject_set_radial_callback(void (*cb)(void));
 
 /* Parse an action name string (e.g. "mission_control", "space_left"). */
 action_kind_t action_parse(const char *name);

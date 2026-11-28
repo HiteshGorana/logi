@@ -188,6 +188,10 @@ final class ConfigStore: ObservableObject {
                 config.bspSplitRatio != savedConfig.bspSplitRatio ||
                 config.bspFloatApps != savedConfig.bspFloatApps ||
                 config.bspShortcuts != savedConfig.bspShortcuts
+        case .radial:
+            return config.radialEnabled != savedConfig.radialEnabled ||
+                config.radialShortcut != savedConfig.radialShortcut ||
+                config.radialSlices != savedConfig.radialSlices
         case .daemon:
             return config.menubarEnabled != savedConfig.menubarEnabled
         case .settings:
@@ -226,6 +230,7 @@ final class ConfigStore: ObservableObject {
         }
 
         var section = ""
+        var parsedRadialSlices: [(Int, RadialSlice)] = []
         for rawLine in text.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") || line.hasPrefix(";") { continue }
@@ -317,9 +322,23 @@ final class ConfigStore: ObservableObject {
                 }
             case "daemon":
                 if key == "menubar" { cfg.menubarEnabled = parseBool(val) }
+            case "radial":
+                if key == "enabled" {
+                    cfg.radialEnabled = parseBool(val)
+                } else if key == "shortcut" {
+                    cfg.radialShortcut = val
+                } else if key.hasPrefix("slice_"), let idx = Int(key.dropFirst(6)) {
+                    let parts = val.split(separator: "|", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
+                    if parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty {
+                        parsedRadialSlices.append((idx, RadialSlice(label: parts[0], action: parts[1])))
+                    }
+                }
             default:
                 break
             }
+        }
+        if !parsedRadialSlices.isEmpty {
+            cfg.radialSlices = parsedRadialSlices.sorted(by: { $0.0 < $1.0 }).map(\.1)
         }
         self.config = cfg
         self.savedConfig = cfg
@@ -402,6 +421,13 @@ final class ConfigStore: ObservableObject {
 
         out += "\n[daemon]\n"
         out += "menubar = \(c.menubarEnabled ? "true" : "false")\n"
+
+        out += "\n[radial]\n"
+        out += "enabled = \(c.radialEnabled ? "true" : "false")\n"
+        out += "shortcut = \(c.radialShortcut)\n"
+        for (idx, slice) in c.radialSlices.prefix(8).enumerated() {
+            out += "slice_\(idx) = \(slice.label)|\(slice.action)\n"
+        }
 
         do {
             try out.write(to: configURL, atomically: true, encoding: .utf8)

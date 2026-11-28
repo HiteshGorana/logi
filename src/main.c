@@ -101,6 +101,9 @@ static bool g_reloading = false;
 
 extern char **environ;
 static pid_t g_screenshot_pid = 0;
+static pid_t g_radial_pid = 0;
+static bool g_radial_enabled = false;
+static tile_shortcut_t g_radial_shortcut;
 
 static bool find_gui_binary(char *out, size_t out_sz) {
     char exe_path[1024];
@@ -145,6 +148,32 @@ static void launch_screenshot_tool(void) {
     } else {
         g_screenshot_pid = pid;
         log_info("screenshot", "launched capture (pid=%d)", (int)pid);
+    }
+}
+
+static void launch_radial_menu(void) {
+    if (g_radial_pid > 0 && kill(g_radial_pid, 0) == 0) {
+        kill(g_radial_pid, SIGTERM);
+        g_radial_pid = 0;
+        return;
+    }
+    g_radial_pid = 0;
+
+    char chosen[1280];
+    if (!find_gui_binary(chosen, sizeof(chosen))) {
+        log_warn("radial", "LogidSettings binary not found");
+        return;
+    }
+
+    signal(SIGCHLD, SIG_IGN);
+    char *argv[] = { chosen, "--radial", NULL };
+    pid_t pid = 0;
+    int rc = posix_spawn(&pid, chosen, NULL, NULL, argv, environ);
+    if (rc != 0) {
+        log_warn("radial", "posix_spawn failed: %d", rc);
+    } else {
+        g_radial_pid = pid;
+        log_info("radial", "launched radial menu (pid=%d)", (int)pid);
     }
 }
 
@@ -216,6 +245,20 @@ static CGEventRef scroll_tap_cb(CGEventTapProxy proxy, CGEventType type,
             log_info("screenshot", "Capture Area (Cmd+Shift+X)");
             launch_screenshot_tool();
             return NULL;
+        }
+        if (g_radial_enabled && g_radial_shortcut.enabled) {
+            uint32_t m = 0;
+            if (fl & kCGEventFlagMaskControl)   m |= TILE_MOD_CTRL;
+            if (fl & kCGEventFlagMaskAlternate) m |= TILE_MOD_OPT;
+            if (fl & kCGEventFlagMaskShift)     m |= TILE_MOD_SHIFT;
+            if (fl & kCGEventFlagMaskCommand)   m |= TILE_MOD_CMD;
+            if (kc == g_radial_shortcut.keycode && m == g_radial_shortcut.mods) {
+                if (CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0) {
+                    return NULL;
+                }
+                launch_radial_menu();
+                return NULL;
+            }
         }
         if ((fl & mods) == 0) {
             int fidx = keycode_to_fkey_index(kc);
@@ -598,6 +641,9 @@ static int daemon_reload(const char *cfg_path) {
         g_trackpad_count = 0;
     }
     bsp_start(&cfg.bsp, g_main_rl);
+    g_radial_enabled = cfg.radial_enabled;
+    g_radial_shortcut = cfg.radial_shortcut;
+    inject_set_radial_callback(g_radial_enabled ? launch_radial_menu : NULL);
     menubar_set_callback(on_menubar_action);
     menubar_set_enabled(cfg.menubar_enabled);
 
@@ -938,6 +984,7 @@ int main(int argc, char **argv) {
     bool do_request_perms = false;
     const char *tile_cmd = NULL;
     const char *bsp_cmd = NULL;
+    const char *action_cmd = NULL;
     const char *cfg_path = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -955,10 +1002,12 @@ int main(int argc, char **argv) {
             tile_cmd = argv[++i];
         } else if (strcmp(argv[i], "--bsp") == 0 && i + 1 < argc) {
             bsp_cmd = argv[++i];
+        } else if (strcmp(argv[i], "--action") == 0 && i + 1 < argc) {
+            action_cmd = argv[++i];
         } else if ((strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--config") == 0) && i + 1 < argc) {
             cfg_path = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: %s [--list] [--features] [--ui] [--apply] [--daemon] [--request-permissions] [--tile <action>] [--bsp <action>] [-c config.ini]\n", argv[0]);
+            printf("Usage: %s [--list] [--features] [--ui] [--apply] [--daemon] [--request-permissions] [--tile <action>] [--bsp <action>] [--action <name>] [-c config.ini]\n", argv[0]);
             return 0;
         }
     }
@@ -976,6 +1025,16 @@ int main(int argc, char **argv) {
         printf("accessibility=%s input_monitoring=%s\n",
                ax_ok ? "granted" : "prompted",
                hid_ok ? "granted" : "prompted");
+        return 0;
+    }
+
+    if (action_cmd) {
+        action_kind_t act = action_parse(action_cmd);
+        if (act == ACTION_NONE) {
+            fprintf(stderr, "error: unknown action '%s'\n", action_cmd);
+            return 1;
+        }
+        inject_action(act);
         return 0;
     }
 

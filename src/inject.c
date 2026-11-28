@@ -21,6 +21,12 @@
 #define VK_DOWN       0x7D
 #define VK_UP         0x7E
 
+static void (*g_radial_cb)(void) = NULL;
+
+void inject_set_radial_callback(void (*cb)(void)) {
+    g_radial_cb = cb;
+}
+
 action_kind_t action_parse(const char *name) {
     if (!name || !*name) return ACTION_NONE;
     if (strcasecmp(name, "mission_control") == 0)  return ACTION_MISSION_CONTROL;
@@ -41,6 +47,7 @@ action_kind_t action_parse(const char *name) {
     if (strcasecmp(name, "media_prev") == 0)       return ACTION_MEDIA_PREV;
     if (strcasecmp(name, "middle_click") == 0)     return ACTION_MIDDLE_CLICK;
     if (strcasecmp(name, "launchpad") == 0)        return ACTION_LAUNCHPAD;
+    if (strcasecmp(name, "radial_menu") == 0)      return ACTION_RADIAL_MENU;
     return ACTION_NONE;
 }
 
@@ -64,6 +71,7 @@ const char *action_name(action_kind_t action) {
         case ACTION_MEDIA_PREV:        return "media_prev";
         case ACTION_MIDDLE_CLICK:      return "middle_click";
         case ACTION_LAUNCHPAD:         return "launchpad";
+        case ACTION_RADIAL_MENU:       return "radial_menu";
         case ACTION_NONE:
         default:                       return "none";
     }
@@ -279,6 +287,9 @@ void inject_action(action_kind_t action) {
         }
         case ACTION_LAUNCHPAD:
             inject_shell_command("open -a Launchpad");
+            break;
+        case ACTION_RADIAL_MENU:
+            if (g_radial_cb) g_radial_cb();
             break;
         case ACTION_SMARTSHIFT_TOGGLE:
         case ACTION_NONE:

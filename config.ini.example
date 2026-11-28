@@ -95,3 +95,15 @@ stack_prev = opt+p
 
 [daemon]
 menubar = false                 # true = show battery & BSP layout in macOS menu bar
+
+[radial]
+enabled = false                 # true = enable on-demand Radial Menu (Actions Ring)
+shortcut = opt+space
+slice_0 = Mission Ctrl|mission_control
+slice_1 = Next Space|space_next_loop
+slice_2 = Screenshot|screenshot
+slice_3 = Tile Right|tile:right
+slice_4 = Maximize|tile:maximize
+slice_5 = Tile Left|tile:left
+slice_6 = Mute|volume_mute
+slice_7 = Play/Pause|media_play

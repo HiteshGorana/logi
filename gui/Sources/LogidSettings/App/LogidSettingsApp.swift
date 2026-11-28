@@ -16,6 +16,16 @@ struct LogidSettingsApp: App {
             let ok = MouseDiagramGeometry.runSelfTest() && ThumbPadGeometry.runSelfTest()
             exit(ok ? 0 : 1)
         }
+        if args.contains("--radial") {
+            self.screenshotImage = nil
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            DispatchQueue.main.async {
+                RadialMenuController.shared.start()
+            }
+            app.run()
+            exit(0)
+        }
         if let idx = args.firstIndex(of: "--screenshot") {
             let nextIdx = idx + 1
             if nextIdx < args.count && !args[nextIdx].hasPrefix("-"),

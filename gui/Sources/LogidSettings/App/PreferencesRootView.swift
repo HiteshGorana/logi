@@ -24,6 +24,7 @@ struct PreferencesRootView: View {
         SearchEntry(id: "tp_en", title: "Trackpad Multitouch Gestures", keywords: "trackpad three four finger click tap swipe tiptap", tab: .trackpad),
         SearchEntry(id: "tiling", title: "Window Tiling & Snap Areas", keywords: "tiling snap drag edge shortcuts", tab: .tiling),
         SearchEntry(id: "bsp", title: "Automatic BSP / Stack Tiling", keywords: "bsp yabai skhd split ratio padding gap float apps", tab: .bsp),
+        SearchEntry(id: "radial", title: "Radial Menu (Actions Ring)", keywords: "radial ring menu slices shortcut", tab: .radial),
         SearchEntry(id: "daemon", title: "Daemon Status & Permissions", keywords: "daemon restart stop launchagent accessibility input monitoring logs", tab: .daemon),
         SearchEntry(id: "theme", title: "Appearance & Theme", keywords: "settings theme appearance light dark system", tab: .settings),
     ]
@@ -309,6 +310,7 @@ struct PreferencesRootView: View {
                     case .tiling:   TilingTabView(store: store)
                     case .trackpad: TrackpadTabView(store: store)
                     case .bsp:      BSPTabView(store: store)
+                    case .radial:   RadialTabView(store: store)
                     case .daemon:   DaemonTabView(store: store)
                     case .settings: SettingsTabView(store: store)
                     }
@@ -653,7 +655,7 @@ struct PreferencesRootView: View {
                                     .foregroundStyle(isSelected ? .primary : .secondary)
                                     .lineLimit(1)
                             }
-                            .frame(width: 64, height: 42)
+                            .frame(width: 54, height: 42)
                             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(TabBarPillButtonStyle(
@@ -672,8 +674,8 @@ struct PreferencesRootView: View {
                             default: break
                             }
                         }
-                        .keyboardShortcut(KeyEquivalent(Character("\(tab.rawValue)")), modifiers: .command)
-                        .help("\(tab.title) (⌘\(tab.rawValue))")
+                        .keyboardShortcut(KeyEquivalent(Character(tab.rawValue == 10 ? "0" : "\(tab.rawValue)")), modifiers: .command)
+                        .help("\(tab.title) (⌘\(tab.rawValue == 10 ? "0" : "\(tab.rawValue)"))")
                         .accessibilityLabel("\(tab.title) tab\(badgeAccessibilitySuffix(for: tab))")
                         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     }

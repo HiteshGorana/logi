@@ -81,6 +81,10 @@ typedef struct {
 
     /* [daemon] */
     bool menubar_enabled;
+
+    /* [radial] */
+    bool radial_enabled;
+    tile_shortcut_t radial_shortcut;
 } logid_config_t;
 
 /* Initialize config with defaults (nothing forced until parsed). */
