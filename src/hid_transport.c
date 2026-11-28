@@ -218,7 +218,12 @@ static hid_endpoint_t *open_endpoint(IOHIDDeviceRef dev) {
     pthread_cond_init(&ep->cond, NULL);
     ep->running = true;
 
-    if (pthread_create(&ep->thread, NULL, runloop_thread, ep) != 0) {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 128 * 1024);
+    int rc = pthread_create(&ep->thread, &attr, runloop_thread, ep);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
         IOHIDDeviceClose(ep->device, kIOHIDOptionsTypeNone);
         CFRelease(ep->device);
         pthread_mutex_destroy(&ep->lock);

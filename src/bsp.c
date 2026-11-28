@@ -721,6 +721,7 @@ void bsp_start(const bsp_config_t *cfg, CFRunLoopRef rl) {
                                        CFAbsoluteTimeGetCurrent() + 0.25,
                                        0.35, 0, 0, bsp_timer_cb, NULL);
         if (g_timer) {
+            CFRunLoopTimerSetTolerance(g_timer, 0.08);
             CFRunLoopAddTimer(rl, g_timer, kCFRunLoopCommonModes);
         }
     }
@@ -748,6 +749,10 @@ void bsp_stop(void) {
 
 bool bsp_is_active(void) {
     return g_running && g_cfg.enabled;
+}
+
+bool bsp_needs_mouse_move(void) {
+    return g_running && g_cfg.enabled && g_cfg.focus_follows_mouse != BSP_FFM_OFF;
 }
 
 bsp_layout_t bsp_get_layout(void) {
@@ -797,6 +802,7 @@ bsp_action_t bsp_match_keydown(CGKeyCode keycode, CGEventFlags flags) {
     if (flags & kCGEventFlagMaskAlternate) mods |= TILE_MOD_OPT;
     if (flags & kCGEventFlagMaskShift)     mods |= TILE_MOD_SHIFT;
     if (flags & kCGEventFlagMaskCommand)   mods |= TILE_MOD_CMD;
+    if (mods == 0) return BSP_ACT_NONE;
 
     for (int i = 1; i < BSP_ACT_COUNT; i++) {
         if (g_cfg.shortcuts[i].enabled &&

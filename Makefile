@@ -1,6 +1,6 @@
 CC = clang
-CFLAGS = -std=c11 -Wall -Wextra -Os -Isrc
-LDFLAGS = -framework IOKit -framework CoreFoundation -framework CoreGraphics -framework ApplicationServices -lobjc -lpthread -Wl,-dead_strip
+CFLAGS = -std=c11 -Wall -Wextra -Os -flto=thin -Isrc
+LDFLAGS = -flto=thin -framework IOKit -framework CoreFoundation -framework CoreGraphics -framework ApplicationServices -lobjc -lpthread -Wl,-dead_strip
 
 BUILD_DIR = build
 SIGN_ID ?= Logid-C Dev

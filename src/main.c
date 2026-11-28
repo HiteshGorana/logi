@@ -53,7 +53,6 @@ static CFMachPortRef g_scroll_tap = NULL;
 static CFRunLoopSourceRef g_tap_src = NULL;
 static CFMachPortRef g_passive_tap = NULL;
 static CFRunLoopSourceRef g_passive_tap_src = NULL;
-static bool g_passive_tap_has_move = false;
 static io_connect_t g_pwr_root = IO_OBJECT_NULL;
 static const char *g_config_path = NULL;
 
@@ -323,6 +322,9 @@ static CGEventRef passive_tap_cb(CGEventTapProxy proxy, CGEventType type,
     return event;
 }
 
+static CGEventMask g_passive_tap_mask = 0;
+static CGEventMask g_scroll_tap_mask = 0;
+
 static void detach_passive_tap(void) {
     if (g_passive_tap_src) {
         CFRunLoopRemoveSource(g_main_rl, g_passive_tap_src, kCFRunLoopCommonModes);
@@ -333,16 +335,27 @@ static void detach_passive_tap(void) {
         CFRelease(g_passive_tap);
         g_passive_tap = NULL;
     }
-    g_passive_tap_has_move = false;
+    g_passive_tap_mask = 0;
+}
+
+static CGEventMask desired_passive_mask(void) {
+    CGEventMask mask = 0;
+    if (g_tiling_enabled && g_tiling_snap_areas) {
+        mask |= CGEventMaskBit(kCGEventLeftMouseDown) |
+                CGEventMaskBit(kCGEventLeftMouseDragged) |
+                CGEventMaskBit(kCGEventLeftMouseUp);
+    }
+    if (bsp_needs_mouse_move()) {
+        mask |= CGEventMaskBit(kCGEventMouseMoved);
+    }
+    return mask;
 }
 
 static void attach_passive_tap(void) {
     detach_passive_tap();
-    bool want_move = bsp_is_active();
-    CGEventMask mask = CGEventMaskBit(kCGEventLeftMouseDown) |
-                       CGEventMaskBit(kCGEventLeftMouseDragged) |
-                       CGEventMaskBit(kCGEventLeftMouseUp);
-    if (want_move) mask |= CGEventMaskBit(kCGEventMouseMoved);
+    CGEventMask mask = desired_passive_mask();
+    g_passive_tap_mask = mask;
+    if (mask == 0) return;
     g_passive_tap = CGEventTapCreate(
         kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
         mask, passive_tap_cb, NULL);
@@ -350,18 +363,36 @@ static void attach_passive_tap(void) {
         g_passive_tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_passive_tap, 0);
         CFRunLoopAddSource(g_main_rl, g_passive_tap_src, kCFRunLoopCommonModes);
         CGEventTapEnable(g_passive_tap, true);
-        g_passive_tap_has_move = want_move;
     }
 }
 
+static CGEventMask desired_scroll_mask(void) {
+    CGEventMask mask = CGEventMaskBit(kCGEventKeyDown);
+    if (g_thumbwheel_volume || g_invert_mouse_scroll) {
+        mask |= CGEventMaskBit(kCGEventScrollWheel);
+    }
+    if (g_trackpad_enabled && g_trackpad_count > 0) {
+        mask |= CGEventMaskBit(kCGEventLeftMouseDown);
+    }
+    return mask;
+}
+
 static bool attach_event_taps(void) {
+    if (g_tap_src) {
+        CFRunLoopRemoveSource(g_main_rl, g_tap_src, kCFRunLoopCommonModes);
+        CFRelease(g_tap_src);
+        g_tap_src = NULL;
+    }
+    if (g_scroll_tap) {
+        CFRelease(g_scroll_tap);
+        g_scroll_tap = NULL;
+    }
+    CGEventMask mask = desired_scroll_mask();
     g_scroll_tap = CGEventTapCreate(
         kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
-        CGEventMaskBit(kCGEventScrollWheel) |
-        CGEventMaskBit(kCGEventKeyDown) |
-        CGEventMaskBit(kCGEventLeftMouseDown),
-        scroll_tap_cb, NULL);
+        mask, scroll_tap_cb, NULL);
     if (!g_scroll_tap) return false;
+    g_scroll_tap_mask = mask;
     g_tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_scroll_tap, 0);
     CFRunLoopAddSource(g_main_rl, g_tap_src, kCFRunLoopCommonModes);
     CGEventTapEnable(g_scroll_tap, true);
@@ -596,9 +627,13 @@ static int daemon_reload(const char *cfg_path) {
     g_last_reload = time(NULL);
     g_reloading = false;
     if (g_scroll_tap) {
-        CGEventTapEnable(g_scroll_tap, true);
-        if (!g_passive_tap || g_passive_tap_has_move != bsp_is_active()) {
-            attach_passive_tap();
+        if (g_scroll_tap_mask != desired_scroll_mask()) {
+            attach_event_taps();
+        } else {
+            CGEventTapEnable(g_scroll_tap, true);
+            if (g_passive_tap_mask != desired_passive_mask()) {
+                attach_passive_tap();
+            }
         }
     }
     fflush(stdout);

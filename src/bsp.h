@@ -72,6 +72,7 @@ const char *bsp_action_name(bsp_action_t act);
 void bsp_start(const bsp_config_t *cfg, CFRunLoopRef rl);
 void bsp_stop(void);
 bool bsp_is_active(void);
+bool bsp_needs_mouse_move(void);
 bsp_layout_t bsp_get_layout(void);
 
 /* Focus-follows-mouse hook (called from CGEventTap on kCGEventMouseMoved). */
