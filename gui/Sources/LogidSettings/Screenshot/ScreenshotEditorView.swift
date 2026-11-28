@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import Vision
 
 enum CaptureMode: String, CaseIterable, Identifiable {
     case region
@@ -74,9 +75,12 @@ struct ScreenshotEditorView: View {
     @State private var editingTextDraft: String = ""
     @State private var keyMonitor: Any? = nil
 
-    // Width field focus (never auto-focuses)
+    // Width & radius field focus (never auto-focuses)
     @FocusState private var widthFieldFocused: Bool
     @State private var widthFieldText: String = "4"
+    @FocusState private var radiusFieldFocused: Bool
+    @State private var radiusFieldText: String = "0"
+    @State private var toolbarWidth: CGFloat = 1140
 
     // Zoom, Pan, Cursor, Crop, OCR
     @State private var zoomFactor: CGFloat? = nil // nil = Fit
@@ -137,7 +141,7 @@ struct ScreenshotEditorView: View {
     private var workspaceBackdropView: some View {
         switch canvasBackdrop {
         case .neutral:
-            Color(white: scheme == .dark ? 0.16 : 0.78)
+            Color(white: scheme == .dark ? 0.11 : 0.72)
         case .light:
             Color(white: 0.94)
         case .dark:
@@ -168,6 +172,10 @@ struct ScreenshotEditorView: View {
         }
     }
 
+    private var toolbarLeadingInset: CGFloat {
+        isFullScreen ? 14 : 76
+    }
+
     private var singleEditorBody: some View {
         VStack(spacing: 0) {
             if chromeVisible {
@@ -178,21 +186,6 @@ struct ScreenshotEditorView: View {
             ZStack {
                 workspaceBackdropView
                 canvasArea
-
-                // First-use hint pill (in backdrop padding below image; dismisses on first stroke or after 5s)
-                if !hasDrawnFirstStroke && store.annotations.isEmpty {
-                    VStack {
-                        Spacer()
-                        Text("Drag to annotate · Click any item to edit · Hold \\ to compare original")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.9))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.black.opacity(0.62)))
-                            .padding(.bottom, 6)
-                    }
-                    .allowsHitTesting(false)
-                }
 
                 // Vision-based redact bar ("N faces / sensitive text found. Blur?")
                 if !detectedSensitiveRects.isEmpty {
@@ -227,7 +220,8 @@ struct ScreenshotEditorView: View {
                 statusFooter
             }
         }
-        .frame(minWidth: 960, minHeight: 600)
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 1100, minHeight: 600)
         .navigationTitle(store.isDirty ? "•" : "")
         .onChange(of: store.annotations.count) { cnt in
             if cnt > 0 && !hasDrawnFirstStroke { hasDrawnFirstStroke = true }
@@ -296,13 +290,23 @@ struct ScreenshotEditorView: View {
                 commitWidthField()
             }
         }
+        .onChange(of: store.cornerRadius) { newVal in
+            if !radiusFieldFocused {
+                radiusFieldText = "\(Int(newVal.rounded()))"
+            }
+        }
+        .onChange(of: radiusFieldFocused) { focused in
+            if !focused {
+                commitRadiusField()
+            }
+        }
         .onAppear {
             widthFieldFocused = false
             widthFieldText = "\(Int(store.strokeWidth.rounded()))"
+            radiusFieldFocused = false
+            radiusFieldText = "\(Int(store.cornerRadius.rounded()))"
+            applyAutoContrastDefaultColor(at: CGPoint(x: baseImage.size.width / 2, y: baseImage.size.height / 2))
             installKeyMonitor()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
-                hasDrawnFirstStroke = true
-            }
         }
         .onDisappear { removeKeyMonitor() }
     }
@@ -312,6 +316,13 @@ struct ScreenshotEditorView: View {
             store.setStrokeWidth(CGFloat(v))
         }
         widthFieldText = "\(Int(store.strokeWidth.rounded()))"
+    }
+
+    private func commitRadiusField() {
+        if let v = Double(radiusFieldText) {
+            store.setCornerRadius(CGFloat(max(0, min(32, v))))
+        }
+        radiusFieldText = "\(Int(store.cornerRadius.rounded()))"
     }
 
     private func revealFullScreenChrome() {
@@ -330,11 +341,25 @@ struct ScreenshotEditorView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: task)
     }
 
-    // MARK: - Unified Borderless Toolbar (8pt group gaps, no card/borders, Save+chevron single accent pill)
+    // MARK: - Unified Borderless Toolbar (traffic lights inline, 8pt gaps + 1px dividers, overflow » menu)
+
+    private var toolbarDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.12))
+            .frame(width: 1, height: 18)
+    }
+
+    private func openBoardMode() {
+        if boardStore.cards.isEmpty {
+            boardStore.addCard(image: baseImage, annotations: store.annotations)
+        }
+        isBoardMode = true
+    }
 
     private var topToolbar: some View {
-        HStack(spacing: 8) {
-            // Tool groups separated by 8pt gaps (no card, no borders)
+        let isCompact = toolbarWidth < 1180
+        return HStack(spacing: 8) {
+            // Tool groups separated by 8pt gaps (never clipped)
             HStack(spacing: 8) {
                 ForEach(Array(AnnotationTool.toolGroups.enumerated()), id: \.offset) { _, group in
                     HStack(spacing: 2) {
@@ -344,8 +369,11 @@ struct ScreenshotEditorView: View {
                     }
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
 
-            // Undo / Redo next to tools (35% opacity when disabled)
+            toolbarDivider
+
+            // Undo / Redo (35% opacity when disabled)
             HStack(spacing: 2) {
                 Button { store.undo() } label: {
                     Image(systemName: "arrow.uturn.backward")
@@ -370,75 +398,121 @@ struct ScreenshotEditorView: View {
                 .accessibilityLabel("Redo")
             }
 
-            // Beautify, Layers, Recents
-            HStack(spacing: 2) {
-                Button { showBeautifyPopover.toggle() } label: {
-                    Image(systemName: "sparkles.rectangle.stack")
+            if !isCompact {
+                // Beautify, Layers, Recents
+                HStack(spacing: 2) {
+                    Button { showBeautifyPopover.toggle() } label: {
+                        Image(systemName: "sparkles.rectangle.stack")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(store.beautify.isEnabled ? Color.accentColor : Color.primary.opacity(0.85))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(BorderlessHoverButtonStyle())
+                    .help("Beautify Export")
+                    .accessibilityLabel("Beautify Export")
+                    .popover(isPresented: $showBeautifyPopover, arrowEdge: .bottom) {
+                        beautifyPopover
+                    }
+
+                    Button { showLayersPopover.toggle() } label: {
+                        Image(systemName: "square.3.layers.3d")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.85))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(BorderlessHoverButtonStyle())
+                    .help("Layers (\(store.annotations.count))")
+                    .accessibilityLabel("Layers")
+                    .popover(isPresented: $showLayersPopover, arrowEdge: .bottom) {
+                        layersPopover
+                    }
+
+                    if !recents.urls.isEmpty {
+                        Menu {
+                            ForEach(recents.urls, id: \.self) { url in
+                                Button(url.lastPathComponent) {
+                                    if let img = NSImage(contentsOf: url) {
+                                        replaceImageWithConfirm(img)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 12.5, weight: .medium))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .frame(width: 28, height: 28)
+                        .help("Recent Captures")
+                        .accessibilityLabel("Recent Captures")
+                    }
+                }
+
+                toolbarDivider
+
+                // Board in its own group
+                Button { openBoardMode() } label: {
+                    Image(systemName: "rectangle.3.group")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(store.beautify.isEnabled ? Color.accentColor : Color.primary)
+                        .foregroundStyle(Color.primary.opacity(0.85))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(BorderlessHoverButtonStyle())
-                .help("Beautify Export")
-                .accessibilityLabel("Beautify Export")
-                .popover(isPresented: $showBeautifyPopover, arrowEdge: .bottom) {
-                    beautifyPopover
-                }
+                .help("Board")
+                .accessibilityLabel("Board")
+            }
 
-                Button { showLayersPopover.toggle() } label: {
-                    Image(systemName: "square.3.layers.3d")
-                        .font(.system(size: 13, weight: .medium))
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(BorderlessHoverButtonStyle())
-                .help("Layers (\(store.annotations.count))")
-                .accessibilityLabel("Layers")
-                .popover(isPresented: $showLayersPopover, arrowEdge: .bottom) {
-                    layersPopover
-                }
+            Spacer(minLength: 4)
 
-                Button {
-                    if boardStore.cards.isEmpty {
-                        boardStore.addCard(image: baseImage, annotations: store.annotations)
+            if isCompact {
+                // Overflow "»" menu for lowest-priority items (Beautify, Layers, Board, Share)
+                Menu {
+                    Button { showBeautifyPopover = true } label: {
+                        Label("Beautify Export", systemImage: "sparkles.rectangle.stack")
                     }
-                    isBoardMode = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "rectangle.3.group")
-                            .font(.system(size: 12, weight: .medium))
-                        Text("Board")
-                            .font(.system(size: 11.5, weight: .medium))
+                    Button { showLayersPopover = true } label: {
+                        Label("Layers (\(store.annotations.count))", systemImage: "square.3.layers.3d")
                     }
-                    .padding(.horizontal, 7)
-                    .frame(height: 28)
-                }
-                .buttonStyle(BorderlessHoverButtonStyle())
-                .help("Open Board Mode (multi-screenshot canvas)")
-                .accessibilityLabel("Board Mode")
-
-                if !recents.urls.isEmpty {
-                    Menu {
-                        ForEach(recents.urls, id: \.self) { url in
-                            Button(url.lastPathComponent) {
-                                if let img = NSImage(contentsOf: url) {
-                                    replaceImageWithConfirm(img)
+                    Button { openBoardMode() } label: {
+                        Label("Board", systemImage: "rectangle.3.group")
+                    }
+                    Divider()
+                    Button { shareComposite() } label: {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    .help("Share Screenshot")
+                    if !recents.urls.isEmpty {
+                        Menu("Recent Captures") {
+                            ForEach(recents.urls, id: \.self) { url in
+                                Button(url.lastPathComponent) {
+                                    if let img = NSImage(contentsOf: url) {
+                                        replaceImageWithConfirm(img)
+                                    }
                                 }
                             }
                         }
-                    } label: {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.system(size: 12.5, weight: .medium))
                     }
-                    .menuStyle(.borderlessButton)
-                    .frame(width: 28, height: 28)
-                    .help("Recent Captures")
-                    .accessibilityLabel("Recent Captures")
+                } label: {
+                    Text("»")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.90))
+                        .frame(width: 26, height: 28)
+                }
+                .menuStyle(.borderlessButton)
+                .tint(Color.primary.opacity(0.90))
+                .fixedSize()
+                .help("More tools")
+                .accessibilityLabel("More tools")
+                .popover(isPresented: $showBeautifyPopover, arrowEdge: .bottom) {
+                    beautifyPopover
+                }
+                .popover(isPresented: $showLayersPopover, arrowEdge: .bottom) {
+                    layersPopover
                 }
             }
 
-            Spacer(minLength: 8)
+            toolbarDivider
 
-            // Capture ▾, Copy, Share (plain borderless); Save + chevron merged in one accent pill
+            // Actions: Capture, Copy | ▾, Pin, (Share when wide), Save (only solid blue)
             HStack(spacing: 6) {
                 Menu {
                     Button("Capture Region (⌘⇧X)") { requestRecapture(mode: .region, delay: 0) }
@@ -451,25 +525,50 @@ struct ScreenshotEditorView: View {
                 } label: {
                     Label("Capture", systemImage: "camera.viewfinder")
                         .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.90))
                         .lineLimit(1)
                 } primaryAction: {
                     requestRecapture(mode: .region, delay: 0)
                 }
                 .menuStyle(.borderlessButton)
-                .foregroundStyle(Color.primary.opacity(0.85))
+                .tint(Color.primary.opacity(0.90))
                 .fixedSize()
                 .help("Capture (⌘⇧X)")
 
-                Button { copyComposite() } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.85))
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
+                // Copy split button: Copy | ▾ (Copy as PNG, Copy text, Copy as Markdown link)
+                HStack(spacing: 0) {
+                    Button { copyComposite() } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.90))
+                            .lineLimit(1)
+                            .padding(.leading, 8)
+                            .padding(.trailing, 5)
+                            .frame(height: 28)
+                    }
+                    .buttonStyle(BorderlessHoverButtonStyle())
+                    .help("Copy as PNG (⌘C)")
+
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(width: 1, height: 14)
+
+                    Menu {
+                        Button("Copy as PNG (⌘C)") { copyComposite() }
+                        Button("Copy Text (OCR)") { copyOCRText() }
+                        Button("Copy as Markdown Link") { copyAsMarkdownLink() }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.90))
+                            .frame(width: 18, height: 28)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .tint(Color.primary.opacity(0.90))
+                    .fixedSize()
+                    .help("Copy Options")
                 }
-                .buttonStyle(BorderlessHoverButtonStyle())
-                .help("Copy to Clipboard (⌘C)")
 
                 Button {
                     if let comp = AnnotationRenderer.renderComposite(
@@ -481,24 +580,26 @@ struct ScreenshotEditorView: View {
                 } label: {
                     Image(systemName: "pin")
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.85))
+                        .foregroundStyle(Color.primary.opacity(0.90))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(BorderlessHoverButtonStyle())
                 .help("Pin Floating Image")
                 .accessibilityLabel("Pin Floating Image")
 
-                Button { shareComposite() } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.85))
-                        .frame(width: 28, height: 28)
+                if !isCompact {
+                    Button { shareComposite() } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.90))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(BorderlessHoverButtonStyle())
+                    .help("Share")
+                    .accessibilityLabel("Share Screenshot")
                 }
-                .buttonStyle(BorderlessHoverButtonStyle())
-                .help("Share")
-                .accessibilityLabel("Share Screenshot")
 
-                // Save pill: min width ~96pt, lineLimit(1), fixedSize; faint divider before chevron
+                // Save pill: only solid blue button; faint divider before chevron
                 HStack(spacing: 0) {
                     Button { saveComposite() } label: {
                         Label("Save", systemImage: "square.and.arrow.down")
@@ -535,20 +636,29 @@ struct ScreenshotEditorView: View {
                 .foregroundStyle(.white)
                 .background(Capsule().fill(Color.accentColor))
             }
+            .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, toolbarLeadingInset)
+        .padding(.trailing, 14)
         .frame(height: 44)
         .background(.regularMaterial)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { toolbarWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { toolbarWidth = $0 }
+            }
+        )
     }
 
-    // Fixed 36pt slot per tool (no layout shift; label in tooltip & style bar)
+    // Fixed 32pt slot per tool; active = accent 15% tint + accent icon (Save is only solid blue)
     private func toolButton(_ tool: AnnotationTool) -> some View {
         let isSelected = store.activeTool == tool
         let isHovered = hoveredTool == tool
         let bgFill: Color = isSelected
-            ? Color.accentColor
+            ? Color.accentColor.opacity(0.15)
             : (isHovered ? Color.primary.opacity(0.08) : Color.clear)
-        let fgColor: Color = isSelected ? .white : .primary.opacity(isHovered ? 1.0 : 0.85)
+        let fgColor: Color = isSelected ? Color.accentColor : .primary.opacity(isHovered ? 1.0 : 0.85)
 
         return Button {
             store.activeTool = tool
@@ -556,7 +666,7 @@ struct ScreenshotEditorView: View {
         } label: {
             Image(systemName: tool.systemImage)
                 .font(.system(size: 13.5, weight: .medium))
-                .frame(width: 36, height: 28)
+                .frame(width: 32, height: 28)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(bgFill))
                 .foregroundStyle(fgColor)
                 .contentShape(Rectangle())
@@ -567,9 +677,10 @@ struct ScreenshotEditorView: View {
         .accessibilityLabel("\(tool.label) tool, shortcut \(tool.shortcutKey)")
     }
 
-    // MARK: - Contextual Style Bar
+    // MARK: - Contextual Style Bar (icons + tooltips, no text labels, More popover for line style & radius)
 
     private enum StyleContext {
+        case emptySelect
         case arrowLine(isArrow: Bool)
         case shape
         case penHighlight(isHighlight: Bool)
@@ -605,364 +716,505 @@ struct ScreenshotEditorView: View {
         case .blur: return .blur
         case .crop: return .crop
         case .spotlight: return .spotlight
-        case .select: return .shape
+        case .select: return .emptySelect
         }
     }
 
     private var contextualStyleBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                Text(store.selectedAnnotation?.kind.displayName ?? store.activeTool.label)
-                    .font(.system(size: 11.5, weight: .semibold))
+        HStack(spacing: 10) {
+            // Active-tool chip at left
+            Text(store.selectedAnnotation?.kind.displayName ?? store.activeTool.label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.primary.opacity(0.85))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                .fixedSize()
+
+            switch currentStyleContext {
+            case .emptySelect:
+                Image(systemName: "cursorarrow")
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(DS.secondaryText(for: scheme))
-                    .frame(minWidth: 52, alignment: .leading)
+                Text("Select an object to edit")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(DS.secondaryText(for: scheme))
 
-                switch currentStyleContext {
-                case .arrowLine(let isArrow):
-                    colorSwatchesRow(label: "Color", selectedColor: store.strokeColor,
-                                     onSelect: { store.setStrokeColor($0) },
-                                     onPick: { store.setStrokeColor($0, recordUndo: false) })
-                    Divider().frame(height: 18)
-                    widthSliderControl
-                    Divider().frame(height: 18)
-                    strokeStylePreviewPicker
-                    if isArrow {
-                        HStack(spacing: 2) {
-                            ForEach(ArrowHeadStyle.allCases) { h in
-                                let isSel = store.arrowHeadStyle == h
-                                Button { store.setArrowHeadStyle(h) } label: {
-                                    Image(systemName: arrowHeadIcon(h))
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .frame(width: 28, height: 22)
-                                        .background(Capsule().fill(isSel ? Color.accentColor.opacity(0.15) : Color.clear))
-                                        .foregroundStyle(isSel ? Color.accentColor : Color.primary.opacity(0.85))
-                                }
-                                .buttonStyle(.plain)
-                                .help(h.label)
+            case .arrowLine(let isArrow):
+                colorSwatchesRow(selectedColor: store.strokeColor,
+                                 onSelect: { store.setStrokeColor($0) },
+                                 onPick: { store.setStrokeColor($0, recordUndo: false) })
+                toolbarDivider
+                widthSliderControl
+                if isArrow {
+                    toolbarDivider
+                    HStack(spacing: 2) {
+                        ForEach(ArrowHeadStyle.allCases) { h in
+                            let isSel = store.arrowHeadStyle == h
+                            Button { store.setArrowHeadStyle(h) } label: {
+                                Image(systemName: arrowHeadIcon(h))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .frame(width: 26, height: 22)
+                                    .background(Capsule().fill(isSel ? Color.accentColor.opacity(0.15) : Color.clear))
+                                    .foregroundStyle(isSel ? Color.accentColor : Color.primary.opacity(0.85))
                             }
+                            .buttonStyle(.plain)
+                            .help(h.label)
                         }
-                        .padding(2)
-                        .background(Capsule().fill(Color.primary.opacity(0.06)))
                     }
+                    .padding(2)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+                toolbarDivider
+                styleMoreButton(includeRadius: false)
 
-                case .shape:
-                    colorSwatchesRow(label: "Stroke", selectedColor: store.strokeColor,
-                                     onSelect: { store.setStrokeColor($0) },
-                                     onPick: { store.setStrokeColor($0, recordUndo: false) })
-                    Divider().frame(height: 18)
-                    widthSliderControl
-                    Divider().frame(height: 18)
-                    strokeStylePreviewPicker
-                    Divider().frame(height: 18)
-                    fillControl
-                    Divider().frame(height: 18)
-                    HStack(spacing: 5) {
-                        Text("Radius")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(DS.secondaryText(for: scheme))
-                        Slider(value: Binding(
-                            get: { store.cornerRadius },
-                            set: { store.setCornerRadius($0, recordUndo: false) }
-                        ), in: 0...32, onEditingChanged: { editing in
-                            if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
-                        })
-                        .tint(.accentColor)
-                        .frame(width: 72)
-                        Text("\(Int(store.cornerRadius.rounded()))")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(DS.secondaryText(for: scheme))
-                            .frame(width: 22, alignment: .trailing)
-                    }
+            case .shape:
+                colorSwatchesRow(selectedColor: store.strokeColor,
+                                 onSelect: { store.setStrokeColor($0) },
+                                 onPick: { store.setStrokeColor($0, recordUndo: false) })
+                toolbarDivider
+                widthSliderControl
+                toolbarDivider
+                fillControl
+                toolbarDivider
+                styleMoreButton(includeRadius: true)
 
-                case .penHighlight(let isHighlight):
-                    colorSwatchesRow(label: "Color", selectedColor: store.strokeColor,
-                                     onSelect: { store.setStrokeColor($0) },
-                                     onPick: { store.setStrokeColor($0, recordUndo: false) })
-                    Divider().frame(height: 18)
-                    widthSliderControl
-                    Divider().frame(height: 18)
-                    let op = isHighlight ? store.highlightOpacity : store.penOpacity
-                    HStack(spacing: 6) {
-                        Text("Opacity")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(DS.secondaryText(for: scheme))
-                        Slider(value: Binding(
+            case .penHighlight(let isHighlight):
+                colorSwatchesRow(selectedColor: store.strokeColor,
+                                 onSelect: { store.setStrokeColor($0) },
+                                 onPick: { store.setStrokeColor($0, recordUndo: false) })
+                toolbarDivider
+                widthSliderControl
+                toolbarDivider
+                let op = isHighlight ? store.highlightOpacity : store.penOpacity
+                HStack(spacing: 6) {
+                    Image(systemName: "circle.lefthalf.filled")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .help("Opacity")
+                    CompactSlider(
+                        value: Binding(
                             get: { op },
                             set: {
                                 if isHighlight { store.setHighlightOpacity($0, recordUndo: false) }
                                 else { store.setPenOpacity($0, recordUndo: false) }
                             }
-                        ), in: 0.15...1.0, onEditingChanged: { editing in
+                        ),
+                        range: 0.15...1.0,
+                        onEditingChanged: { editing in
                             if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
-                        })
-                        .tint(.accentColor)
-                        .frame(width: 96)
-                        Text("\(Int((op * 100).rounded()))%")
-                            .font(.system(size: 11, design: .monospaced))
+                        }
+                    )
+                    .frame(width: 88)
+                    .help("Opacity")
+                    Text("\(Int((op * 100).rounded()))%")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .frame(width: 32, alignment: .trailing)
+                }
+
+            case .text:
+                colorSwatchesRow(selectedColor: store.strokeColor,
+                                 onSelect: { store.setStrokeColor($0) },
+                                 onPick: { store.setStrokeColor($0, recordUndo: false) })
+                toolbarDivider
+                Picker("", selection: Binding(
+                    get: { store.fontStyle },
+                    set: { store.setFontStyle($0) }
+                )) {
+                    ForEach(AnnotationFontStyle.allCases) { f in Text(f.label).tag(f) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 148)
+                .help("Font Style")
+
+                HStack(spacing: 2) {
+                    Button { store.setBold(!store.isBold) } label: {
+                        Text("B").font(.system(size: 12, weight: .bold))
+                            .frame(width: 24, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(store.isBold ? Color.accentColor.opacity(0.15) : Color.clear))
+                            .foregroundStyle(store.isBold ? Color.accentColor : Color.primary.opacity(0.85))
+                    }.buttonStyle(.plain).help("Bold")
+
+                    Button { store.setItalic(!store.isItalic) } label: {
+                        Text("I").font(.system(size: 12, weight: .medium)).italic()
+                            .frame(width: 24, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(store.isItalic ? Color.accentColor.opacity(0.15) : Color.clear))
+                            .foregroundStyle(store.isItalic ? Color.accentColor : Color.primary.opacity(0.85))
+                    }.buttonStyle(.plain).help("Italic")
+                }
+
+                HStack(spacing: 5) {
+                    Image(systemName: "textformat.size")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .help("Font Size")
+                    CompactSlider(
+                        value: Binding(
+                            get: { store.fontSize },
+                            set: { store.setFontSize($0, recordUndo: false) }
+                        ),
+                        range: 12...72,
+                        onEditingChanged: { editing in
+                            if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
+                        }
+                    )
+                    .frame(width: 72)
+                    .help("Font Size")
+                    Text("\(Int(store.fontSize.rounded()))pt")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .frame(width: 30, alignment: .trailing)
+                }
+
+                toolbarDivider
+                HStack(spacing: 2) {
+                    ForEach(TextAlignKind.allCases) { al in
+                        Button { store.setTextAlignment(al) } label: {
+                            Image(systemName: al.systemImage)
+                                .font(.system(size: 11))
+                                .frame(width: 24, height: 22)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(store.textAlignment == al ? Color.accentColor.opacity(0.15) : Color.clear))
+                                .foregroundStyle(store.textAlignment == al ? Color.accentColor : Color.primary.opacity(0.85))
+                        }.buttonStyle(.plain).help("Text Alignment")
+                    }
+                }
+
+                toolbarDivider
+                Button { store.setHasFill(!store.hasFill) } label: {
+                    Image(systemName: store.hasFill ? "rectangle.fill" : "rectangle")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 26, height: 22)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(store.hasFill ? Color.accentColor.opacity(0.15) : Color.clear))
+                        .foregroundStyle(store.hasFill ? Color.accentColor : Color.primary.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+                .help("Background Chip")
+
+            case .step:
+                colorSwatchesRow(selectedColor: store.strokeColor,
+                                 onSelect: { store.setStrokeColor($0) },
+                                 onPick: { store.setStrokeColor($0, recordUndo: false) })
+                toolbarDivider
+
+                Picker("", selection: Binding(
+                    get: { store.stepStyle },
+                    set: { store.setStepStyle($0) }
+                )) {
+                    ForEach(StepStyle.allCases) { s in Text(s.label).tag(s) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 184)
+                .help("Marker Style")
+
+                Picker("", selection: Binding(
+                    get: { store.stepFormat },
+                    set: { store.setStepFormat($0) }
+                )) {
+                    ForEach(StepFormat.allCases) { f in Text(f.label).tag(f) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 108)
+                .help("Number Format")
+
+                toolbarDivider
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .help("Marker Size")
+                    CompactSlider(
+                        value: Binding(
+                            get: { store.stepSize },
+                            set: { store.setStepSize($0, imageSize: baseImage.size, recordUndo: false) }
+                        ),
+                        range: 20...64,
+                        onEditingChanged: { editing in
+                            if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
+                        }
+                    )
+                    .frame(width: 66)
+                    .help("Marker Size")
+                    Text("\(Int(store.stepSize.rounded()))")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .frame(width: 20, alignment: .trailing)
+                }
+
+                toolbarDivider
+                Menu {
+                    ForEach(1...5, id: \.self) { seq in
+                        Button("Sequence \(seq)") { store.setStepSequence(seq) }
+                    }
+                    Divider()
+                    Button("Start at \(store.stepStartAt + 1)") { store.setStepStartAt(min(99, store.stepStartAt + 1)) }
+                    if store.stepStartAt > 1 {
+                        Button("Start at \(store.stepStartAt - 1)") { store.setStepStartAt(max(1, store.stepStartAt - 1)) }
+                    }
+                } label: {
+                    Text("#\(store.stepFormat.format(store.nextStepCounter))")
+                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Sequence \(store.stepSequence) · Next: \(store.stepFormat.format(store.nextStepCounter)) (Start \(store.stepStartAt))")
+
+                Button {
+                    let next = !store.stepSnapToUI
+                    store.stepSnapToUI = next
+                    if next && store.detectedUIRects.isEmpty {
+                        AnnotationRenderer.detectUIElements(in: baseImage) { rects in
+                            store.detectedUIRects = rects
+                            showToast("Snap UI: \(rects.count) elements")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "viewfinder")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 26, height: 22)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(store.stepSnapToUI ? Color.accentColor.opacity(0.15) : Color.clear))
+                        .foregroundStyle(store.stepSnapToUI ? Color.accentColor : Color.primary.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+                .help("Snap to UI Elements")
+
+                Button { showStepLegendPopover.toggle() } label: {
+                    Image(systemName: "list.number")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 26, height: 22)
+                        .foregroundStyle(Color.primary.opacity(0.85))
+                }
+                .buttonStyle(BorderlessHoverButtonStyle())
+                .help("Step Legend (\(store.allStepAnnotations.count))")
+                .popover(isPresented: $showStepLegendPopover, arrowEdge: .bottom) {
+                    stepLegendPopover
+                }
+
+                if !store.allStepAnnotations.isEmpty {
+                    Button(role: .destructive) { showClearStepsConfirm = true } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(width: 24, height: 22)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Clear Steps")
+                }
+
+            case .blur:
+                Picker("", selection: Binding(
+                    get: { store.blurMode },
+                    set: { store.setBlurMode($0) }
+                )) {
+                    ForEach(BlurMode.allCases) { m in Text(m.label).tag(m) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 186)
+                .help("Blur Mode")
+
+                if store.blurMode != .solid {
+                    toolbarDivider
+                    HStack(spacing: 6) {
+                        Image(systemName: "drop.halffull")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                            .help("Blur Strength")
+                        CompactSlider(
+                            value: Binding(
+                                get: { store.blurScale },
+                                set: { store.setBlurScale($0, recordUndo: false) }
+                            ),
+                            range: 4...28,
+                            onEditingChanged: { editing in
+                                if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
+                            }
+                        )
+                        .frame(width: 100)
+                        .help("Blur Strength")
+                        Text("\(Int(store.blurScale.rounded())) px")
+                            .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(DS.secondaryText(for: scheme))
                             .frame(width: 34, alignment: .trailing)
                     }
+                }
 
-                case .text:
-                    colorSwatchesRow(label: "Color", selectedColor: store.strokeColor,
-                                     onSelect: { store.setStrokeColor($0) },
-                                     onPick: { store.setStrokeColor($0, recordUndo: false) })
-                    Divider().frame(height: 18)
-                    Picker("", selection: Binding(
-                        get: { store.fontStyle },
-                        set: { store.setFontStyle($0) }
-                    )) {
-                        ForEach(AnnotationFontStyle.allCases) { f in Text(f.label).tag(f) }
+            case .crop:
+                Picker("", selection: $cropAspect) {
+                    ForEach(CropAspect.allCases) { a in Text(a.label).tag(a) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 186)
+                .help("Aspect Ratio")
+
+                if let r = cropRect, r.width > 4, r.height > 4 {
+                    toolbarDivider
+                    Text("\(Int(r.width.rounded())) × \(Int(r.height.rounded())) px")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                    Button { applyCrop(r) } label: {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .frame(width: 26, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.15)))
+                            .foregroundStyle(Color.accentColor)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 156)
+                    .buttonStyle(.plain)
+                    .help("Apply Crop")
 
-                    HStack(spacing: 2) {
-                        Button { store.setBold(!store.isBold) } label: {
-                            Text("B").font(.system(size: 12, weight: .bold))
-                                .frame(width: 24, height: 22)
-                                .background(RoundedRectangle(cornerRadius: 5).fill(store.isBold ? Color.accentColor : Color.clear))
-                                .foregroundStyle(store.isBold ? .white : .primary)
-                        }.buttonStyle(.plain).help("Bold")
-
-                        Button { store.setItalic(!store.isItalic) } label: {
-                            Text("I").font(.system(size: 12, weight: .medium)).italic()
-                                .frame(width: 24, height: 22)
-                                .background(RoundedRectangle(cornerRadius: 5).fill(store.isItalic ? Color.accentColor : Color.clear))
-                                .foregroundStyle(store.isItalic ? .white : .primary)
-                        }.buttonStyle(.plain).help("Italic")
+                    Button { cropRect = nil } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(width: 24, height: 22)
                     }
-
-                    HStack(spacing: 5) {
-                        Slider(value: Binding(
-                            get: { store.fontSize },
-                            set: { store.setFontSize($0, recordUndo: false) }
-                        ), in: 12...72, onEditingChanged: { editing in
-                            if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
-                        })
-                        .tint(.accentColor)
-                        .frame(width: 78)
-                        Text("\(Int(store.fontSize.rounded()))pt")
-                            .font(.system(size: 11, design: .monospaced))
-                            .frame(width: 32, alignment: .trailing)
-                    }
-
-                    Divider().frame(height: 18)
-                    HStack(spacing: 2) {
-                        ForEach(TextAlignKind.allCases) { al in
-                            Button { store.setTextAlignment(al) } label: {
-                                Image(systemName: al.systemImage)
-                                    .font(.system(size: 11))
-                                    .frame(width: 24, height: 22)
-                                    .background(RoundedRectangle(cornerRadius: 5).fill(store.textAlignment == al ? Color.accentColor : Color.clear))
-                                    .foregroundStyle(store.textAlignment == al ? .white : .primary)
-                            }.buttonStyle(.plain)
-                        }
-                    }
-
-                    Divider().frame(height: 18)
-                    Toggle("Chip", isOn: Binding(
-                        get: { store.hasFill },
-                        set: { store.setHasFill($0) }
-                    ))
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 11.5, weight: .medium))
-
-                case .step:
-                    colorSwatchesRow(label: "Color", selectedColor: store.strokeColor,
-                                     onSelect: { store.setStrokeColor($0) },
-                                     onPick: { store.setStrokeColor($0, recordUndo: false) })
-                    Divider().frame(height: 18)
-
-                    Picker("", selection: Binding(
-                        get: { store.stepStyle },
-                        set: { store.setStepStyle($0) }
-                    )) {
-                        ForEach(StepStyle.allCases) { s in Text(s.label).tag(s) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 196)
-
-                    Picker("", selection: Binding(
-                        get: { store.stepFormat },
-                        set: { store.setStepFormat($0) }
-                    )) {
-                        ForEach(StepFormat.allCases) { f in Text(f.label).tag(f) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 118)
-
-                    Divider().frame(height: 18)
-                    HStack(spacing: 5) {
-                        Text("Size")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(DS.secondaryText(for: scheme))
-                        Slider(value: Binding(
-                            get: { store.stepSize },
-                            set: { store.setStepSize($0, imageSize: baseImage.size, recordUndo: false) }
-                        ), in: 20...64, onEditingChanged: { editing in
-                            if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
-                        })
-                        .tint(.accentColor)
-                        .frame(width: 72)
-                        Text("\(Int(store.stepSize.rounded()))")
-                            .font(.system(size: 11, design: .monospaced))
-                            .frame(width: 22, alignment: .trailing)
-                    }
-
-                    Divider().frame(height: 18)
-                    Menu("Seq \(store.stepSequence)") {
-                        ForEach(1...5, id: \.self) { seq in
-                            Button("Sequence \(seq)") { store.setStepSequence(seq) }
-                        }
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-
-                    Text("Next: \(store.stepFormat.format(store.nextStepCounter))")
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color.accentColor)
-
-                    Stepper("Start \(store.stepStartAt)", value: Binding(
-                        get: { store.stepStartAt },
-                        set: { store.setStepStartAt($0) }
-                    ), in: 1...99)
-                    .font(.system(size: 11, design: .monospaced))
-
-                    Toggle("Snap UI", isOn: Binding(
-                        get: { store.stepSnapToUI },
-                        set: { enabled in
-                            store.stepSnapToUI = enabled
-                            if enabled && store.detectedUIRects.isEmpty {
-                                AnnotationRenderer.detectUIElements(in: baseImage) { rects in
-                                    store.detectedUIRects = rects
-                                    showToast("Snap UI: \(rects.count) elements")
-                                }
-                            }
-                        }
-                    ))
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 11))
-
-                    Button("Legend (\(store.allStepAnnotations.count))") { showStepLegendPopover.toggle() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .popover(isPresented: $showStepLegendPopover, arrowEdge: .bottom) {
-                            stepLegendPopover
-                        }
-
-                    if !store.allStepAnnotations.isEmpty {
-                        Button("Clear steps", role: .destructive) { showClearStepsConfirm = true }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    }
-
-                case .blur:
-                    Picker("", selection: Binding(
-                        get: { store.blurMode },
-                        set: { store.setBlurMode($0) }
-                    )) {
-                        ForEach(BlurMode.allCases) { m in Text(m.label).tag(m) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 190)
-
-                    if store.blurMode != .solid {
-                        Divider().frame(height: 18)
-                        HStack(spacing: 6) {
-                            Text("Strength")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(DS.secondaryText(for: scheme))
-                            Slider(value: Binding(
-                                get: { store.blurScale },
-                                set: { store.setBlurScale($0, recordUndo: false) }
-                            ), in: 4...28, onEditingChanged: { editing in
-                                if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
-                            })
-                            .tint(.accentColor)
-                            .frame(width: 110)
-                            Text("\(Int(store.blurScale.rounded())) px")
-                                .font(.system(size: 11, design: .monospaced))
-                                .frame(width: 38, alignment: .trailing)
-                        }
-                    }
-
-                case .crop:
-                    Picker("", selection: $cropAspect) {
-                        ForEach(CropAspect.allCases) { a in Text(a.label).tag(a) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 190)
-
-                    if let r = cropRect, r.width > 4, r.height > 4 {
-                        Divider().frame(height: 18)
-                        Text("\(Int(r.width.rounded())) × \(Int(r.height.rounded())) px")
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(DS.secondaryText(for: scheme))
-                        Button("Apply Crop") { applyCrop(r) }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        Button("Reset") { cropRect = nil }
-                            .buttonStyle(.borderless)
-                            .controlSize(.small)
-                    } else {
-                        Text("Drag on image to select crop region")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(DS.secondaryText(for: scheme))
-                    }
-
-                case .spotlight:
-                    Text("Drag to highlight a focus area and dim surroundings")
+                    .buttonStyle(.borderless)
+                    .help("Reset Crop")
+                } else {
+                    Text("Drag on image to crop")
                         .font(.system(size: 11.5))
                         .foregroundStyle(DS.secondaryText(for: scheme))
                 }
 
-                // Selected annotation quick actions
-                if let sel = store.selectedAnnotation {
-                    Divider().frame(height: 18)
-                    HStack(spacing: 4) {
-                        Button { store.bringToFront() } label: {
-                            Image(systemName: "square.3.layers.3d.top.filled")
-                        }.buttonStyle(.borderless).help("Bring to Front (⌘])")
+            case .spotlight:
+                Image(systemName: "sun.max")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(DS.secondaryText(for: scheme))
+                Text("Drag to highlight a focus area")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(DS.secondaryText(for: scheme))
+            }
 
-                        Button { store.sendToBack() } label: {
-                            Image(systemName: "square.3.layers.3d.bottom.filled")
-                        }.buttonStyle(.borderless).help("Send to Back (⌘[)")
+            // Selected annotation quick actions
+            if let sel = store.selectedAnnotation {
+                toolbarDivider
+                HStack(spacing: 4) {
+                    Button { store.bringToFront() } label: {
+                        Image(systemName: "square.3.layers.3d.top.filled")
+                    }.buttonStyle(.borderless).help("Bring to Front (⌘])")
+
+                    Button { store.sendToBack() } label: {
+                        Image(systemName: "square.3.layers.3d.bottom.filled")
+                    }.buttonStyle(.borderless).help("Send to Back (⌘[)")
+                }
+
+                let deg = Int((sel.rotation * 180 / .pi).rounded())
+                if deg != 0 {
+                    Button { store.setRotation(0) } label: {
+                        Label("\(deg)°", systemImage: "rotate.left")
+                            .font(.system(size: 11).monospacedDigit())
+                    }.buttonStyle(.bordered).controlSize(.small).help("Reset rotation")
+                }
+
+                if sel.kind == .text {
+                    Button { beginTextEdit(sel) } label: {
+                        Image(systemName: "pencil")
+                    }.buttonStyle(.borderless).help("Edit Text")
+                }
+
+                Button { _ = store.duplicateSelected() } label: {
+                    Image(systemName: "plus.square.on.square")
+                }.buttonStyle(.borderless).help("Duplicate (⌘D)")
+
+                Button(role: .destructive) { store.deleteSelected() } label: {
+                    Image(systemName: "trash")
+                }.buttonStyle(.borderless).help("Delete (⌫)")
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, toolbarLeadingInset)
+        .padding(.trailing, 14)
+        .frame(maxWidth: .infinity)
+        .frame(height: 40)
+        .background(.ultraThinMaterial)
+    }
+
+    private func styleMoreButton(includeRadius: Bool) -> some View {
+        Button { showStyleMorePopover.toggle() } label: {
+            Canvas { ctx, size in
+                var p = Path()
+                p.move(to: CGPoint(x: 4, y: size.height / 2))
+                p.addLine(to: CGPoint(x: size.width - 4, y: size.height / 2))
+                let dash: [CGFloat]
+                switch store.strokeStyle {
+                case .solid: dash = []
+                case .dashed: dash = [5, 3]
+                case .dotted: dash = [1.5, 3]
+                }
+                ctx.stroke(p, with: .color(Color.primary.opacity(0.85)),
+                           style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: dash))
+            }
+            .frame(width: 32, height: 22)
+            .background(Capsule().fill(Color.primary.opacity(0.07)))
+        }
+        .buttonStyle(.plain)
+        .help("Line style: \(store.strokeStyle.label)" + (includeRadius ? " & corner radius" : ""))
+        .accessibilityLabel("Line style")
+        .popover(isPresented: $showStyleMorePopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .frame(width: 18)
+                        .help("Line Style")
+                    strokeStylePreviewPicker
+                }
+                if includeRadius {
+                    HStack(spacing: 8) {
+                        Image(systemName: "square.on.square.squareshade")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                            .frame(width: 18)
+                            .help("Corner Radius")
+                        radiusSliderControl
                     }
-
-                    let deg = Int((sel.rotation * 180 / .pi).rounded())
-                    if deg != 0 {
-                        Button { store.setRotation(0) } label: {
-                            Label("\(deg)°", systemImage: "rotate.left")
-                                .font(.system(size: 11, design: .monospaced))
-                        }.buttonStyle(.bordered).controlSize(.small).help("Reset rotation")
-                    }
-
-                    if sel.kind == .text {
-                        Button("Edit Text") { beginTextEdit(sel) }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    }
-
-                    Button { _ = store.duplicateSelected() } label: {
-                        Image(systemName: "plus.square.on.square")
-                    }.buttonStyle(.borderless).help("Duplicate (⌘D)")
-
-                    Button(role: .destructive) { store.deleteSelected() } label: {
-                        Image(systemName: "trash")
-                    }.buttonStyle(.borderless).help("Delete (⌫)")
                 }
             }
-            .padding(.horizontal, 14)
-            .frame(height: 44)
+            .padding(12)
         }
-        .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial)
+    }
+
+    private var radiusSliderControl: some View {
+        HStack(spacing: 8) {
+            CompactSlider(
+                value: Binding(
+                    get: { store.cornerRadius },
+                    set: { store.setCornerRadius($0, recordUndo: false) }
+                ),
+                range: 0...32,
+                onEditingChanged: { editing in
+                    if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
+                }
+            )
+            .frame(width: 100)
+            .help("Corner Radius")
+
+            HStack(spacing: 2) {
+                TextField("", text: $radiusFieldText)
+                    .focused($radiusFieldFocused)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 22)
+                    .onSubmit {
+                        commitRadiusField()
+                        radiusFieldFocused = false
+                    }
+                Text("px")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(DS.secondaryText(for: scheme))
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                Capsule().fill(Color.primary.opacity(radiusFieldFocused ? 0.14 : 0.08))
+            )
+        }
     }
 
     private func arrowHeadIcon(_ style: ArrowHeadStyle) -> String {
@@ -974,18 +1226,13 @@ struct ScreenshotEditorView: View {
         }
     }
 
-    // Equal round swatches + recent colors + eyedropper + round picker swatch
+    // Equal round swatches + recent colors + eyedropper + round picker swatch (no text label)
     private func colorSwatchesRow(
-        label: String,
         selectedColor: AnnotationColor,
         onSelect: @escaping (AnnotationColor) -> Void,
         onPick: @escaping (AnnotationColor) -> Void
     ) -> some View {
         HStack(spacing: 5) {
-            Text(label)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(DS.secondaryText(for: scheme))
-
             ForEach(Array(AnnotationColor.presets.enumerated()), id: \.offset) { _, swatch in
                 colorDot(swatch, selected: selectedColor.matchesRGB(swatch)) { onSelect(swatch) }
             }
@@ -1054,25 +1301,26 @@ struct ScreenshotEditorView: View {
         .onHover { over in hoveredSwatch = over ? key : (hoveredSwatch == key ? nil : hoveredSwatch) }
     }
 
-    // Width slider: fixed ~140pt track, blue fill, 1-24, inline "N px" field (no outline, commits on Return/blur)
+    // Width slider: darker track, 14pt knob, accent fill, inline "N px" field
     private var widthSliderControl: some View {
-        HStack(spacing: 8) {
-            Text("Width")
+        HStack(spacing: 7) {
+            Image(systemName: "lineweight")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(DS.secondaryText(for: scheme))
-            Slider(
+                .help("Stroke Width")
+            CompactSlider(
                 value: Binding(
                     get: { store.strokeWidth },
                     set: { store.setStrokeWidth($0, recordUndo: false) }
                 ),
-                in: 1...24,
+                range: 1...24,
                 onEditingChanged: { editing in
                     if editing { store.beginInteractiveEdit() }
                     else { store.commitInteractiveEdit() }
                 }
             )
-            .tint(.accentColor)
-            .frame(width: 120)
+            .frame(width: 108)
+            .help("Stroke Width")
 
             HStack(spacing: 2) {
                 TextField("", text: $widthFieldText)
@@ -1134,12 +1382,15 @@ struct ScreenshotEditorView: View {
 
     private var fillControl: some View {
         HStack(spacing: 5) {
-            Toggle("Fill", isOn: Binding(
-                get: { store.hasFill },
-                set: { store.setHasFill($0) }
-            ))
-            .toggleStyle(.checkbox)
-            .font(.system(size: 11.5, weight: .medium))
+            Button { store.setHasFill(!store.hasFill) } label: {
+                Image(systemName: store.hasFill ? "square.fill" : "square")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 24, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(store.hasFill ? Color.accentColor.opacity(0.15) : Color.clear))
+                    .foregroundStyle(store.hasFill ? Color.accentColor : Color.primary.opacity(0.85))
+            }
+            .buttonStyle(.plain)
+            .help("Toggle Fill")
 
             if store.hasFill {
                 ForEach(Array(AnnotationColor.presets.prefix(5).enumerated()), id: \.offset) { _, swatch in
@@ -1162,7 +1413,8 @@ struct ScreenshotEditorView: View {
             let effectiveScale = zoomFactor ?? fitScale
             let displaySize = CGSize(width: imgSize.width * effectiveScale, height: imgSize.height * effectiveScale)
 
-            ScrollView([.horizontal, .vertical], showsIndicators: true) {
+            let needsScroll = effectiveScale > fitScale + 0.001
+            ScrollView([.horizontal, .vertical], showsIndicators: needsScroll) {
                 ZStack {
                     ScreenshotCanvasView(
                         baseImage: baseImage,
@@ -1186,6 +1438,39 @@ struct ScreenshotEditorView: View {
                             return NSItemProvider(contentsOf: tmp) ?? NSItemProvider()
                         }
                         return NSItemProvider()
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if let sel = store.selectedAnnotation {
+                            let boxX = max(8, min(displaySize.width - 170, sel.rect.midX * effectiveScale - 80))
+                            let boxY = max(6, sel.rect.minY * effectiveScale - 36)
+                            HStack(spacing: 5) {
+                                ForEach(Array(AnnotationColor.presets.prefix(4).enumerated()), id: \.offset) { _, swatch in
+                                    Button { store.setStrokeColor(swatch) } label: {
+                                        Circle()
+                                            .fill(swatch.swiftUIColor)
+                                            .frame(width: 12, height: 12)
+                                            .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 0.75))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: 12)
+                                Button { store.bringToFront() } label: {
+                                    Image(systemName: "square.3.layers.3d.top.filled").font(.system(size: 10.5))
+                                }.buttonStyle(.borderless).help("Bring to Front (⌘])")
+                                Button { _ = store.duplicateSelected() } label: {
+                                    Image(systemName: "plus.square.on.square").font(.system(size: 10.5))
+                                }.buttonStyle(.borderless).help("Duplicate (⌘D)")
+                                Button(role: .destructive) { store.deleteSelected() } label: {
+                                    Image(systemName: "trash").font(.system(size: 10.5))
+                                }.buttonStyle(.borderless).help("Delete (⌫)")
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(Color.primary.opacity(0.14), lineWidth: 0.75))
+                            .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
+                            .offset(x: boxX + panOffset.width, y: boxY + panOffset.height)
+                        }
                     }
                 }
                 .padding(32)
@@ -1212,22 +1497,30 @@ struct ScreenshotEditorView: View {
             let pxW = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width ?? Int(baseImage.size.width)
             let pxH = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil)?.height ?? Int(baseImage.size.height)
             Text("\(pxW) × \(pxH) px")
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11))
                 .foregroundStyle(DS.secondaryText(for: scheme))
 
             if let pt = cursorImgPoint {
                 Text("x: \(Int(pt.x.rounded())), y: \(Int(pt.y.rounded()))")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11))
                     .foregroundStyle(DS.secondaryText(for: scheme))
             }
 
             if let sel = store.selectedAnnotation {
                 Text("Sel: \(Int(sel.rect.width.rounded())) × \(Int(sel.rect.height.rounded()))")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11))
                     .foregroundStyle(DS.secondaryText(for: scheme))
             }
 
             Spacer()
+
+            if !hasDrawnFirstStroke && store.annotations.isEmpty {
+                Text("Drag to annotate · Click any item to edit · Hold \\ to compare original")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DS.secondaryText(for: scheme))
+                    .lineLimit(1)
+                Spacer()
+            }
 
             Menu {
                 ForEach(CanvasBackdrop.allCases) { bg in
@@ -1244,19 +1537,45 @@ struct ScreenshotEditorView: View {
 
             let pct = Int(((zoomFactor ?? lastFitScale) * 100).rounded())
             let zoomLabel = zoomFactor == nil ? "Fit · \(pct)%" : "\(pct)%"
-            Menu {
-                Button("50%") { zoomFactor = 0.5; panOffset = .zero }
-                Button("100%") { zoomFactor = 1.0; panOffset = .zero }
-                Button("200%") { zoomFactor = 2.0; panOffset = .zero }
-                Divider()
-                Button("Fit to Window") { zoomFactor = nil; panOffset = .zero }
-            } label: {
-                Text(zoomLabel)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+            HStack(spacing: 4) {
+                Button {
+                    let cur = zoomFactor ?? lastFitScale
+                    zoomFactor = max(0.25, cur - 0.25)
+                } label: {
+                    Image(systemName: "minus")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.borderless)
+                .help("Zoom Out (⌘−)")
+
+                Menu {
+                    Button("50%") { zoomFactor = 0.5; panOffset = .zero }
+                    Button("100%") { zoomFactor = 1.0; panOffset = .zero }
+                    Button("200%") { zoomFactor = 2.0; panOffset = .zero }
+                    Divider()
+                    Button("Fit to Window") { zoomFactor = nil; panOffset = .zero }
+                } label: {
+                    Text(zoomLabel)
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Zoom (⌘+ / ⌘− / Pinch)")
+
+                Button {
+                    let cur = zoomFactor ?? lastFitScale
+                    zoomFactor = min(4.0, cur + 0.25)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.borderless)
+                .help("Zoom In (⌘+)")
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("Zoom (⌘+ / ⌘− / Pinch)")
         }
         .padding(.horizontal, 14)
         .frame(height: 28)
@@ -1546,6 +1865,58 @@ struct ScreenshotEditorView: View {
             showToast("Copied to Clipboard")
         } else {
             showToast("Copy Failed")
+        }
+    }
+
+    private func copyOCRText() {
+        guard let cg = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+            try? handler.perform([req])
+            let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            let text = lines.joined(separator: "\n")
+            DispatchQueue.main.async {
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    showToast("No text found")
+                } else {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(text, forType: .string)
+                    showToast("Copied text")
+                }
+            }
+        }
+    }
+
+    private func copyAsMarkdownLink() {
+        guard let data = AnnotationRenderer.encodeData(
+            baseImage: baseImage, annotations: store.annotations, beautify: store.beautify
+        ) else { return }
+        let name = "screenshot-\(Int(Date().timeIntervalSince1970)).png"
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
+        try? data.write(to: url)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString("![Screenshot](\(url.absoluteString))", forType: .string)
+        showToast("Copied Markdown link")
+    }
+
+    private func applyAutoContrastDefaultColor(at pt: CGPoint) {
+        guard let cg = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        let sx = max(0, min(cg.width - 1, Int((pt.x / max(baseImage.size.width, 1)) * CGFloat(cg.width))))
+        let sy = max(0, min(cg.height - 1, Int((pt.y / max(baseImage.size.height, 1)) * CGFloat(cg.height))))
+        guard let crop = cg.cropping(to: CGRect(x: sx, y: sy, width: 1, height: 1)) else { return }
+        var px: [UInt8] = [0, 0, 0, 255]
+        let cs = CGColorSpaceCreateDeviceRGB()
+        if let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                               space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            ctx.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let lum = (0.299 * Double(px[0]) + 0.587 * Double(px[1]) + 0.114 * Double(px[2])) / 255.0
+            store.strokeColor = lum < 0.42
+                ? AnnotationColor(r: 1.0, g: 0.84, b: 0.04, a: 1.0)
+                : AnnotationColor(r: 0.96, g: 0.24, b: 0.24, a: 1.0)
         }
     }
 
@@ -2232,5 +2603,74 @@ private struct BorderlessHoverButtonStyle: ButtonStyle {
                 )
             )
             .onHover { isHovered = $0 }
+    }
+}
+
+private struct CompactSlider: View {
+    @Binding var value: CGFloat
+    let range: ClosedRange<CGFloat>
+    var onEditingChanged: (Bool) -> Void = { _ in }
+    @State private var isDragging = false
+    @State private var isHovered = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let knobSize: CGFloat = 14
+            let trackW = max(1, geo.size.width - knobSize)
+            let span = max(0.0001, range.upperBound - range.lowerBound)
+            let norm = max(0, min(1, (value - range.lowerBound) / span))
+            let knobX = norm * trackW
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.30))
+                    .frame(height: 4)
+                    .padding(.horizontal, knobSize / 2)
+
+                Capsule()
+                    .fill(Color.accentColor)
+                    .frame(width: max(4, knobX + knobSize / 2), height: 4)
+                    .padding(.leading, knobSize / 2)
+
+                Circle()
+                    .fill(Color.white)
+                    .overlay(Circle().stroke(Color.black.opacity(0.22), lineWidth: 0.75))
+                    .shadow(color: Color.black.opacity(0.24), radius: 1.5, y: 0.5)
+                    .frame(width: knobSize, height: knobSize)
+                    .offset(x: knobX)
+                    .overlay(alignment: .top) {
+                        if isHovered || isDragging {
+                            Text(range.upperBound <= 1.0 ? "\(Int((value * 100).rounded()))%" : "\(Int(value.rounded()))")
+                                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.black.opacity(0.78)))
+                                .fixedSize()
+                                .offset(y: -18)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        if !isDragging {
+                            isDragging = true
+                            onEditingChanged(true)
+                        }
+                        let pct = max(0, min(1, (drag.location.x - knobSize / 2) / trackW))
+                        value = range.lowerBound + pct * span
+                    }
+                    .onEnded { _ in
+                        isDragging = false
+                        onEditingChanged(false)
+                    }
+            )
+        }
+        .frame(height: 18)
     }
 }

@@ -251,11 +251,12 @@ final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
         overlayWindows.removeAll()
         NSCursor.arrow.set()
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 980, height: 660),
+            contentRect: NSRect(x: 0, y: 0, width: 1140, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        win.minSize = NSSize(width: 1100, height: 600)
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.delegate = self
