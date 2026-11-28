@@ -75,7 +75,8 @@ struct PreferencesRootView: View {
     private func refreshPermissionsState() {
         let ax = AXIsProcessTrusted()
         let listen = CGPreflightListenEventAccess()
-        permissionsMissing = !(ax && listen)
+        let screen = CGPreflightScreenCaptureAccess()
+        permissionsMissing = !(ax && listen && screen)
     }
 
     private func refreshDaemonMeta() {
@@ -259,6 +260,13 @@ struct PreferencesRootView: View {
                     checklistChip(done: !permissionsMissing, label: "Permissions", target: .daemon)
                     checklistChip(done: store.live.daemonInstalled, label: "Launch at login", target: .daemon)
                     Spacer()
+                    if !store.live.daemonInstalled && !store.isUpdatingLaunchAgent {
+                        Button("Enable Daemon") {
+                            store.installDaemon()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
                     Button("Dismiss") {
                         withAnimation(smoothAnim) { dismissedChecklist = true }
                     }

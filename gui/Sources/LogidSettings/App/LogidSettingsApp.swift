@@ -39,10 +39,16 @@ struct LogidSettingsApp: App {
             NSApplication.shared.setActivationPolicy(.regular)
             NSApplication.shared.applicationIconImage = Self.makeNativeMouseIcon()
             NSApplication.shared.activate(ignoringOtherApps: true)
+            DispatchQueue.main.async {
+                AppInstaller.promptInstallIfNeeded()
+            }
         }
     }
 
     private static func makeNativeMouseIcon() -> NSImage {
+        if let bundled = Bundle.main.image(forResource: "AppIcon") {
+            return bundled
+        }
         let size = NSSize(width: 512, height: 512)
         return NSImage(size: size, flipped: false) { rect in
             let inset = rect.insetBy(dx: 48, dy: 48)

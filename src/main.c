@@ -103,6 +103,27 @@ static bool g_reloading = false;
 extern char **environ;
 static pid_t g_screenshot_pid = 0;
 
+static bool find_gui_binary(char *out, size_t out_sz) {
+    char exe_path[1024];
+    uint32_t sz = sizeof(exe_path);
+
+    if (_NSGetExecutablePath(exe_path, &sz) == 0) {
+        char *slash = strrchr(exe_path, '/');
+        if (slash) {
+            *slash = '\0';
+            snprintf(out, out_sz, "%s/LogidSettings", exe_path);
+            if (access(out, X_OK) == 0) return true;
+            snprintf(out, out_sz, "%s/../gui/.build/release/LogidSettings", exe_path);
+            if (access(out, X_OK) == 0) return true;
+        }
+    }
+    if (access("/Applications/Logid.app/Contents/MacOS/LogidSettings", X_OK) == 0) {
+        snprintf(out, out_sz, "/Applications/Logid.app/Contents/MacOS/LogidSettings");
+        return true;
+    }
+    return false;
+}
+
 static void launch_screenshot_tool(void) {
     if (g_screenshot_pid > 0 && kill(g_screenshot_pid, 0) == 0) {
         log_info("screenshot", "capture already active (pid=%d); ignoring", (int)g_screenshot_pid);
@@ -110,33 +131,14 @@ static void launch_screenshot_tool(void) {
     }
     g_screenshot_pid = 0;
 
-    char exe_path[1024];
-    uint32_t sz = sizeof(exe_path);
-    char candidate[1280];
-    const char *chosen = NULL;
-
-    if (_NSGetExecutablePath(exe_path, &sz) == 0) {
-        char *slash = strrchr(exe_path, '/');
-        if (slash) {
-            *slash = '\0';
-            snprintf(candidate, sizeof(candidate), "%s/../gui/.build/release/LogidSettings", exe_path);
-            if (access(candidate, X_OK) == 0) chosen = candidate;
-            if (!chosen) {
-                snprintf(candidate, sizeof(candidate), "%s/LogidSettings", exe_path);
-                if (access(candidate, X_OK) == 0) chosen = candidate;
-            }
-        }
-    }
-    if (!chosen && access("/Applications/Logid.app/Contents/MacOS/LogidSettings", X_OK) == 0) {
-        chosen = "/Applications/Logid.app/Contents/MacOS/LogidSettings";
-    }
-    if (!chosen) {
+    char chosen[1280];
+    if (!find_gui_binary(chosen, sizeof(chosen))) {
         log_warn("screenshot", "LogidSettings binary not found");
         return;
     }
 
     signal(SIGCHLD, SIG_IGN);
-    char *argv[] = { (char *)chosen, "--screenshot", NULL };
+    char *argv[] = { chosen, "--screenshot", NULL };
     pid_t pid = 0;
     int rc = posix_spawn(&pid, chosen, NULL, NULL, argv, environ);
     if (rc != 0) {
@@ -144,6 +146,43 @@ static void launch_screenshot_tool(void) {
     } else {
         g_screenshot_pid = pid;
         log_info("screenshot", "launched capture (pid=%d)", (int)pid);
+    }
+}
+
+static void launch_settings_app(void) {
+    char chosen[1280];
+    if (!find_gui_binary(chosen, sizeof(chosen))) {
+        log_warn("menubar", "LogidSettings binary not found");
+        return;
+    }
+
+    signal(SIGCHLD, SIG_IGN);
+    const char *suffix = "/Contents/MacOS/LogidSettings";
+    size_t len = strlen(chosen);
+    size_t slen = strlen(suffix);
+    pid_t pid = 0;
+    if (len > slen && strcmp(chosen + len - slen, suffix) == 0) {
+        chosen[len - slen] = '\0';
+        char *argv[] = { "/usr/bin/open", chosen, NULL };
+        (void)posix_spawn(&pid, "/usr/bin/open", NULL, NULL, argv, environ);
+    } else {
+        char *argv[] = { chosen, NULL };
+        (void)posix_spawn(&pid, chosen, NULL, NULL, argv, environ);
+    }
+}
+
+static void on_menubar_action(menubar_action_t action) {
+    switch (action) {
+    case MENUBAR_ACTION_SETTINGS:
+        launch_settings_app();
+        break;
+    case MENUBAR_ACTION_CAPTURE:
+        launch_screenshot_tool();
+        break;
+    case MENUBAR_ACTION_QUIT:
+        g_stop = 1;
+        if (g_main_rl) CFRunLoopStop(g_main_rl);
+        break;
     }
 }
 
@@ -528,6 +567,7 @@ static int daemon_reload(const char *cfg_path) {
         g_trackpad_count = 0;
     }
     bsp_start(&cfg.bsp, g_main_rl);
+    menubar_set_callback(on_menubar_action);
     menubar_set_enabled(cfg.menubar_enabled);
 
     g_last_battery = -1;

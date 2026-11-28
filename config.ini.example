@@ -14,7 +14,7 @@ thumbwheel_mode = volume        # horizontal | volume (maps thumb wheel to volum
 fn_lock = true                  # true = F1-F12, false = media keys
 backlight = true
 backlight_level = 3             # 0..7
-# os_layout = 0                 # 0 = macOS, 1 = Windows/Linux (device-dependent)
+os_layout = 1                   # 1 = macOS, 0 = Windows/Linux (MX Keys S)
 # disable_keys_mask = 0x00      # bit0=Caps, bit1=Num, bit2=Scroll, bit3=Ins, bit4=Win
 
 [gestures]

@@ -9,6 +9,8 @@
 
 static bool g_enabled = false;
 static id g_status_item = NULL;
+static id g_menu_target = NULL;
+static menubar_action_cb g_cb = NULL;
 
 static id msg0(id obj, const char *sel) {
     return ((id (*)(id, SEL))objc_msgSend)(obj, sel_registerName(sel));
@@ -23,6 +25,80 @@ static id nsstring_from_utf8(const char *s) {
     if (!cls || !s) return NULL;
     return ((id (*)(id, SEL, const char *))objc_msgSend)(
         (id)cls, sel_registerName("stringWithUTF8String:"), s);
+}
+
+static void on_settings_imp(id self, SEL _cmd, id sender) {
+    (void)self; (void)_cmd; (void)sender;
+    if (g_cb) g_cb(MENUBAR_ACTION_SETTINGS);
+}
+
+static void on_capture_imp(id self, SEL _cmd, id sender) {
+    (void)self; (void)_cmd; (void)sender;
+    if (g_cb) g_cb(MENUBAR_ACTION_CAPTURE);
+}
+
+static void on_quit_imp(id self, SEL _cmd, id sender) {
+    (void)self; (void)_cmd; (void)sender;
+    if (g_cb) g_cb(MENUBAR_ACTION_QUIT);
+}
+
+static id make_menu_target(void) {
+    if (g_menu_target) return g_menu_target;
+    Class cls = objc_getClass("LogidMenubarTarget");
+    if (!cls) {
+        Class super = objc_getClass("NSObject");
+        if (!super) return NULL;
+        cls = objc_allocateClassPair(super, "LogidMenubarTarget", 0);
+        if (!cls) return NULL;
+        class_addMethod(cls, sel_registerName("onSettings:"), (IMP)on_settings_imp, "v@:@");
+        class_addMethod(cls, sel_registerName("onCapture:"), (IMP)on_capture_imp, "v@:@");
+        class_addMethod(cls, sel_registerName("onQuit:"), (IMP)on_quit_imp, "v@:@");
+        objc_registerClassPair(cls);
+    }
+    g_menu_target = msg0(msg0((id)cls, "alloc"), "init");
+    return g_menu_target;
+}
+
+static id make_menu_item(const char *title, const char *action_sel, id target) {
+    Class cls = objc_getClass("NSMenuItem");
+    if (!cls) return NULL;
+    id item = msg0((id)cls, "alloc");
+    id ns_title = nsstring_from_utf8(title);
+    id ns_key = nsstring_from_utf8("");
+    item = ((id (*)(id, SEL, id, SEL, id))objc_msgSend)(
+        item, sel_registerName("initWithTitle:action:keyEquivalent:"),
+        ns_title, sel_registerName(action_sel), ns_key);
+    if (item && target) {
+        msg1_id(item, "setTarget:", target);
+    }
+    return item;
+}
+
+static void attach_menu(void) {
+    Class cls_menu = objc_getClass("NSMenu");
+    Class cls_item = objc_getClass("NSMenuItem");
+    if (!cls_menu || !cls_item || !g_status_item) return;
+
+    id target = make_menu_target();
+    id menu = msg0(msg0((id)cls_menu, "alloc"), "init");
+    if (!menu) return;
+
+    id mi_settings = make_menu_item("Open Settings...", "onSettings:", target);
+    id mi_capture  = make_menu_item("Capture Area", "onCapture:", target);
+    id mi_sep      = msg0((id)cls_item, "separatorItem");
+    id mi_quit     = make_menu_item("Quit Logid Daemon", "onQuit:", target);
+
+    if (mi_settings) { msg1_id(menu, "addItem:", mi_settings); msg0(mi_settings, "release"); }
+    if (mi_capture)  { msg1_id(menu, "addItem:", mi_capture);  msg0(mi_capture, "release"); }
+    if (mi_sep)      { msg1_id(menu, "addItem:", mi_sep); }
+    if (mi_quit)     { msg1_id(menu, "addItem:", mi_quit);     msg0(mi_quit, "release"); }
+
+    msg1_id(g_status_item, "setMenu:", menu);
+    msg0(menu, "release");
+}
+
+void menubar_set_callback(menubar_action_cb cb) {
+    g_cb = cb;
 }
 
 static void ensure_item(void) {
@@ -44,6 +120,7 @@ static void ensure_item(void) {
         bar, sel_registerName("statusItemWithLength:"), -1.0);
     if (g_status_item) {
         msg0(g_status_item, "retain");
+        attach_menu();
     }
 }
 
@@ -98,4 +175,8 @@ void menubar_destroy(void) {
     }
     msg0(g_status_item, "release");
     g_status_item = NULL;
+    if (g_menu_target) {
+        msg0(g_menu_target, "release");
+        g_menu_target = NULL;
+    }
 }

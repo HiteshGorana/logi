@@ -200,8 +200,20 @@ final class ConfigStore: ObservableObject {
     init() {
         let home = FileManager.default.homeDirectoryForCurrentUser
         self.configURL = home.appendingPathComponent(".config/logid-c/config.ini")
+        seedConfigIfNeeded()
         load()
         refreshLive()
+    }
+
+    private func seedConfigIfNeeded() {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: configURL.path) else { return }
+        let dir = configURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let bundled = Bundle.main.url(forResource: "config.ini", withExtension: "example"),
+           fm.fileExists(atPath: bundled.path) {
+            try? fm.copyItem(at: bundled, to: configURL)
+        }
     }
 
     func load() {
@@ -253,7 +265,7 @@ final class ConfigStore: ObservableObject {
                 case "fn_lock": cfg.fnLock = parseBool(val)
                 case "backlight": cfg.backlight = parseBool(val)
                 case "backlight_level": cfg.backlightLevel = Int(val) ?? 3
-                case "os_layout": cfg.osLayout = Int(val) ?? 0
+                case "os_layout": cfg.osLayout = Int(val) ?? 1
                 case "disable_keys_mask": cfg.disableKeysMask = Int(val.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? Int(val) ?? 0
                 default: break
                 }
@@ -431,13 +443,17 @@ final class ConfigStore: ObservableObject {
 
     func findDaemonBinary() -> String? {
         let exeDir = Bundle.main.executableURL?.deletingLastPathComponent().path ?? ""
-        let candidates = [
+        var candidates: [String] = []
+        if !exeDir.isEmpty {
+            candidates.append(exeDir + "/logid")
+        }
+        candidates.append(contentsOf: [
             "/Applications/Logid.app/Contents/MacOS/logid",
             "/usr/local/bin/logid",
             FileManager.default.currentDirectoryPath + "/build/logid",
             FileManager.default.currentDirectoryPath + "/../build/logid",
             exeDir + "/../../../build/logid",
-        ]
+        ])
         return candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
     }
 

@@ -7,13 +7,16 @@ struct DaemonTabView: View {
     @State private var confirmStop: Bool = false
     @State private var accessibilityGranted: Bool = false
     @State private var inputMonitoringGranted: Bool = false
+    @State private var screenRecordingGranted: Bool = false
     @State private var daemonPID: Int32? = nil
     @State private var daemonUptime: String = ""
     @State private var hasNewErrors: Bool = false
     @State private var lastSeenErrSize: UInt64 = 0
 
     private var missingPermissionCount: Int {
-        (accessibilityGranted ? 0 : 1) + (inputMonitoringGranted ? 0 : 1)
+        (accessibilityGranted ? 0 : 1) +
+        (inputMonitoringGranted ? 0 : 1) +
+        (screenRecordingGranted ? 0 : 1)
     }
 
     private var affectedFeaturesText: String {
@@ -23,6 +26,9 @@ struct DaemonTabView: View {
         }
         if !inputMonitoringGranted {
             items.append("Logitech HID++ mouse & keyboard control")
+        }
+        if !screenRecordingGranted {
+            items.append("screenshot capture and annotation")
         }
         return "Affected while missing: " + items.joined(separator: "; ") + "."
     }
@@ -230,6 +236,14 @@ struct DaemonTabView: View {
                     pane: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
                 )
 
+                permissionRow(
+                    title: "Screen Recording",
+                    subtext: "Required for area screenshot capture & editor",
+                    granted: screenRecordingGranted,
+                    pane: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                    requestScreenCapture: true
+                )
+
                 if missingPermissionCount > 0 {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -250,7 +264,7 @@ struct DaemonTabView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     if missingPermissionCount > 0 {
-                        Text("\(missingPermissionCount) of 2 permissions needed")
+                        Text("\(missingPermissionCount) of 3 permissions needed")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.orange)
                     } else {
@@ -350,7 +364,7 @@ struct DaemonTabView: View {
         .controlSize(.small)
     }
 
-    private func permissionRow(title: String, subtext: String, granted: Bool, pane: String) -> some View {
+    private func permissionRow(title: String, subtext: String, granted: Bool, pane: String, requestScreenCapture: Bool = false) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -383,6 +397,9 @@ struct DaemonTabView: View {
             Spacer()
             if !granted {
                 Button("Open System Settings") {
+                    if requestScreenCapture {
+                        _ = CGRequestScreenCaptureAccess()
+                    }
                     store.requestPermissions(openPane: pane)
                 }
                 .buttonStyle(.bordered)
@@ -432,6 +449,7 @@ struct DaemonTabView: View {
     private func refreshPermissions() {
         accessibilityGranted = AXIsProcessTrusted()
         inputMonitoringGranted = CGPreflightListenEventAccess()
+        screenRecordingGranted = CGPreflightScreenCaptureAccess()
     }
 
     private func checkErrorLog() {
@@ -461,6 +479,7 @@ struct DaemonTabView: View {
             "LaunchAgent: \(store.live.daemonInstalled ? "Installed" : "Not installed")",
             "Accessibility: \(accessibilityGranted ? "Granted" : "Not granted")",
             "Input Monitoring: \(inputMonitoringGranted ? "Granted" : "Not granted")",
+            "Screen Recording: \(screenRecordingGranted ? "Granted" : "Not granted")",
             "Device: \(store.live.name) (\(store.live.transport))",
         ]
         NSPasteboard.general.clearContents()

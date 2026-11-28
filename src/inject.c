@@ -119,7 +119,35 @@ static void post_key_combo(CGKeyCode key, CGEventFlags flags) {
     CFRelease(src);
 }
 
-/* Move to the next macOS Space; if already on the last Space, wrap back to the first. */
+/* Return the active display's UUID string (caller must CFRelease), or NULL. */
+static CFStringRef active_display_uuid(int conn) {
+    typedef CFStringRef (*cgs_active_disp_fn)(int);
+    cgs_active_disp_fn active_disp =
+        (cgs_active_disp_fn)dlsym(RTLD_DEFAULT, "CGSCopyActiveMenuBarDisplayIdentifier");
+    if (active_disp) {
+        CFStringRef uuid = active_disp(conn);
+        if (uuid) return uuid;
+    }
+
+    CGEventRef ev = CGEventCreate(NULL);
+    if (!ev) return NULL;
+    CGPoint pt = CGEventGetLocation(ev);
+    CFRelease(ev);
+
+    CGDirectDisplayID did = 0;
+    uint32_t found = 0;
+    if (CGGetDisplaysWithPoint(pt, 1, &did, &found) == kCGErrorSuccess && found > 0) {
+        CFUUIDRef cf_uuid = CGDisplayCreateUUIDFromDisplayID(did);
+        if (cf_uuid) {
+            CFStringRef str = CFUUIDCreateString(kCFAllocatorDefault, cf_uuid);
+            CFRelease(cf_uuid);
+            return str;
+        }
+    }
+    return NULL;
+}
+
+/* Move to the next macOS Space on the active display; wrap back to first on last Space. */
 static void space_next_loop(void) {
     typedef int (*cgs_main_conn_fn)(void);
     typedef CFArrayRef (*cgs_copy_spaces_fn)(int);
@@ -132,14 +160,29 @@ static void space_next_loop(void) {
         return;
     }
 
-    CFArrayRef displays = copy_spaces(main_conn());
+    int conn = main_conn();
+    CFArrayRef displays = copy_spaces(conn);
     if (!displays || CFArrayGetCount(displays) == 0) {
         if (displays) CFRelease(displays);
         post_key_combo(VK_RIGHT, kCGEventFlagMaskControl);
         return;
     }
 
+    CFIndex dcount = CFArrayGetCount(displays);
     CFDictionaryRef disp = (CFDictionaryRef)CFArrayGetValueAtIndex(displays, 0);
+    CFStringRef target_uuid = active_display_uuid(conn);
+    if (target_uuid) {
+        for (CFIndex i = 0; i < dcount; i++) {
+            CFDictionaryRef cand = (CFDictionaryRef)CFArrayGetValueAtIndex(displays, i);
+            CFStringRef did_str = cand ? CFDictionaryGetValue(cand, CFSTR("Display Identifier")) : NULL;
+            if (did_str && CFGetTypeID(did_str) == CFStringGetTypeID() &&
+                CFEqual(did_str, target_uuid)) {
+                disp = cand;
+                break;
+            }
+        }
+        CFRelease(target_uuid);
+    }
     CFDictionaryRef cur = CFDictionaryGetValue(disp, CFSTR("Current Space"));
     CFArrayRef spaces = CFDictionaryGetValue(disp, CFSTR("Spaces"));
 

@@ -31,7 +31,7 @@ struct LogidConfig: Equatable {
     var fnLock: Bool = true
     var backlight: Bool = true
     var backlightLevel: Int = 3
-    var osLayout: Int = 0
+    var osLayout: Int = 1
     var disableKeysMask: Int = 0
     var mxKeysRemap: [String: String] = [:]
 
