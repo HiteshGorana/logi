@@ -134,6 +134,72 @@ enum BlurMode: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
+enum StepStyle: String, CaseIterable, Identifiable, Equatable, Codable {
+    case filled
+    case ring
+    case square
+    case pill
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .filled: return "Filled"
+        case .ring: return "Ring"
+        case .square: return "Square"
+        case .pill: return "Pill"
+        }
+    }
+}
+
+enum StepFormat: String, CaseIterable, Identifiable, Equatable, Codable {
+    case numbers
+    case letters
+    case roman
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .numbers: return "123"
+        case .letters: return "ABC"
+        case .roman: return "I·II"
+        }
+    }
+
+    func format(_ n: Int) -> String {
+        let val = max(1, n)
+        switch self {
+        case .numbers:
+            return "\(val)"
+        case .letters:
+            var v = val
+            var out = ""
+            while v > 0 {
+                let rem = (v - 1) % 26
+                if let scalar = UnicodeScalar(65 + rem) {
+                    out = String(Character(scalar)) + out
+                }
+                v = (v - 1) / 26
+            }
+            return out
+        case .roman:
+            let table: [(Int, String)] = [
+                (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
+                (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+                (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")
+            ]
+            var v = min(val, 3999)
+            var out = ""
+            for (num, sym) in table {
+                while v >= num {
+                    out += sym
+                    v -= num
+                }
+            }
+            return out
+        }
+    }
+}
+
 enum TextAlignKind: String, CaseIterable, Identifiable, Equatable {
     case left
     case center
@@ -329,6 +395,21 @@ struct AnnotationColor: Equatable, Hashable {
     func matchesRGB(_ other: AnnotationColor) -> Bool {
         abs(r - other.r) < 0.02 && abs(g - other.g) < 0.02 && abs(b - other.b) < 0.02
     }
+
+    /// Relative luminance (0 = black, 1 = white) for auto-contrast text/borders.
+    var luminance: CGFloat {
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    var contrastNSColor: NSColor {
+        luminance > 0.62 ? NSColor(srgbRed: 0.08, green: 0.08, blue: 0.10, alpha: 1.0) : NSColor.white
+    }
+
+    var contrastCGColor: CGColor {
+        luminance > 0.62
+            ? CGColor(srgbRed: 0.08, green: 0.08, blue: 0.10, alpha: 0.92)
+            : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92)
+    }
 }
 
 enum AnnotationKind: Equatable {
@@ -399,10 +480,19 @@ struct Annotation: Identifiable, Equatable {
 
     var opacity: CGFloat = 0.35
     var stepNumber: Int = 1
+    var stepStyle: StepStyle = .filled
+    var stepFormat: StepFormat = .numbers
+    var stepSequence: Int = 1
+    var stepCaption: String = ""
+    var stepTailPoint: CGPoint? = nil
     var blurMode: BlurMode = .pixelate
     var blurScale: CGFloat = 12
     var isHidden: Bool = false
     var isLocked: Bool = false
+
+    var formattedStepLabel: String {
+        stepFormat.format(stepNumber)
+    }
 
     var center: CGPoint {
         CGPoint(x: rect.midX, y: rect.midY)
@@ -545,9 +635,16 @@ final class AnnotationStore: ObservableObject {
     @Published var highlightOpacity: CGFloat = 0.35
     @Published var penOpacity: CGFloat = 1.0
     @Published var stepSize: CGFloat = 32
+    @Published var stepStyle: StepStyle = .filled
+    @Published var stepFormat: StepFormat = .numbers
+    @Published var stepSequence: Int = 1
+    @Published var stepStartAt: Int = 1
+    @Published var stepSnapToUI: Bool = false
+    @Published var detectedUIRects: [CGRect] = []
     @Published var nextStepCounter: Int = 1
     @Published var blurMode: BlurMode = .pixelate
     @Published var blurScale: CGFloat = 12
+    private var stepStartAtBySeq: [Int: Int] = [1: 1]
 
     @Published var recentColors: [AnnotationColor] = []
     @Published var beautify: BeautifyConfig = BeautifyConfig()
@@ -607,6 +704,11 @@ final class AnnotationStore: ObservableObject {
             textAlignment = ann.textAlignment
             if ann.kind == .highlighter { highlightOpacity = ann.opacity }
             else if ann.kind == .freehand { penOpacity = ann.opacity }
+            if ann.kind == .step {
+                stepStyle = ann.stepStyle
+                stepFormat = ann.stepFormat
+                stepSequence = ann.stepSequence
+            }
             blurMode = ann.blurMode
             blurScale = ann.blurScale
         }
@@ -620,7 +722,107 @@ final class AnnotationStore: ObservableObject {
     }
 
     func resetStepCounter() {
-        nextStepCounter = 1
+        stepStartAt = 1
+        stepStartAtBySeq[stepSequence] = 1
+        renumberSteps()
+    }
+
+    func setStepSequence(_ seq: Int) {
+        stepSequence = max(1, min(9, seq))
+        stepStartAt = stepStartAtBySeq[stepSequence] ?? 1
+        syncStepCounter()
+    }
+
+    func setStepStartAt(_ start: Int) {
+        let clamped = max(1, min(999, start))
+        stepStartAt = clamped
+        stepStartAtBySeq[stepSequence] = clamped
+        renumberSteps()
+    }
+
+    func syncStepCounter() {
+        let start = stepStartAtBySeq[stepSequence] ?? stepStartAt
+        let count = annotations.filter { $0.kind == .step && $0.stepSequence == stepSequence }.count
+        nextStepCounter = start + count
+    }
+
+    func resolvedStepDiameter(for imageSize: CGSize) -> CGFloat {
+        let ref = max(imageSize.width, imageSize.height)
+        let resScale = max(0.85, min(2.4, ref / 1440.0))
+        return (stepSize * resScale).rounded()
+    }
+
+    func setStepStyle(_ style: StepStyle) {
+        stepStyle = style
+        updateSelected(recordUndo: true) {
+            if $0.kind == .step { $0.stepStyle = style }
+        }
+    }
+
+    func setStepFormat(_ format: StepFormat) {
+        stepFormat = format
+        updateSelected(recordUndo: true) {
+            if $0.kind == .step { $0.stepFormat = format }
+        }
+    }
+
+    func setStepSize(_ size: CGFloat, imageSize: CGSize, recordUndo: Bool = true) {
+        stepSize = max(20, min(64, size))
+        let d = resolvedStepDiameter(for: imageSize)
+        updateSelected(recordUndo: recordUndo) {
+            if $0.kind == .step {
+                let c = $0.center
+                $0.rect = CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d)
+            }
+        }
+    }
+
+    func setStepCaption(_ id: UUID, caption: String) {
+        guard let idx = annotations.firstIndex(where: { $0.id == id }) else { return }
+        if annotations[idx].stepCaption == caption { return }
+        pushUndoSnapshot()
+        annotations[idx].stepCaption = caption
+    }
+
+    func clearSteps() {
+        let hasSteps = annotations.contains(where: { $0.kind == .step })
+        guard hasSteps else { return }
+        pushUndoSnapshot()
+        annotations.removeAll(where: { $0.kind == .step })
+        selectedIDs = selectedIDs.filter { id in annotations.contains(where: { $0.id == id }) }
+        syncStepCounter()
+    }
+
+    func reorderStep(fromID: UUID, toID: UUID) {
+        guard fromID != toID,
+              let fromIdx = annotations.firstIndex(where: { $0.id == fromID }),
+              let toIdx = annotations.firstIndex(where: { $0.id == toID }) else { return }
+        pushUndoSnapshot()
+        let item = annotations.remove(at: fromIdx)
+        annotations.insert(item, at: toIdx)
+        renumberSteps()
+    }
+
+    var allStepAnnotations: [Annotation] {
+        annotations.filter { $0.kind == .step }
+    }
+
+    func exportStepLegendMarkdown() -> String {
+        let steps = allStepAnnotations
+        if steps.isEmpty { return "" }
+        let seqs = Array(Set(steps.map(\.stepSequence))).sorted()
+        var lines: [String] = []
+        for seq in seqs {
+            if seqs.count > 1 {
+                lines.append("### Sequence \(seq)")
+            }
+            let seqSteps = steps.filter { $0.stepSequence == seq }
+            for s in seqSteps {
+                let cap = s.stepCaption.trimmingCharacters(in: .whitespacesAndNewlines)
+                lines.append("- **\(s.formattedStepLabel).** \(cap.isEmpty ? "Step \(s.formattedStepLabel)" : cap)")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     func pushUndoSnapshot(_ snapshot: [Annotation]? = nil) {
@@ -653,6 +855,7 @@ final class AnnotationStore: ObservableObject {
         redoStack.append(annotations)
         annotations = prev
         selectedIDs = selectedIDs.filter { id in annotations.contains(where: { $0.id == id }) }
+        syncStepCounter()
         syncUndoFlags()
     }
 
@@ -661,6 +864,7 @@ final class AnnotationStore: ObservableObject {
         undoStack.append(annotations)
         annotations = next
         selectedIDs = selectedIDs.filter { id in annotations.contains(where: { $0.id == id }) }
+        syncStepCounter()
         syncUndoFlags()
     }
 
@@ -800,12 +1004,14 @@ final class AnnotationStore: ObservableObject {
     }
 
     func renumberSteps() {
-        var n = 1
+        var nextBySeq: [Int: Int] = [:]
         for i in annotations.indices where annotations[i].kind == .step {
+            let seq = annotations[i].stepSequence
+            let n = nextBySeq[seq] ?? (stepStartAtBySeq[seq] ?? 1)
             annotations[i].stepNumber = n
-            n += 1
+            nextBySeq[seq] = n + 1
         }
-        nextStepCounter = n
+        syncStepCounter()
     }
 
     func duplicateSelected(offset: CGFloat = 18) -> [UUID] {

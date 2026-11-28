@@ -145,29 +145,105 @@ enum AnnotationRenderer {
 
         case .step:
             let side = min(ann.rect.width, ann.rect.height)
-            let circleRect = CGRect(
-                x: ann.rect.midX - side / 2,
-                y: ann.rect.midY - side / 2,
-                width: side,
-                height: side
-            )
-            ctx.setFillColor(ann.strokeColor.cgColor)
-            ctx.fillEllipse(in: circleRect)
-            ctx.setLineDash(phase: 0, lengths: [])
-            ctx.setLineWidth(2)
-            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.9))
-            ctx.strokeEllipse(in: circleRect.insetBy(dx: 1, dy: 1))
-
-            let label = "\(ann.stepNumber)"
-            let font = NSFont.systemFont(ofSize: max(12, side * 0.52), weight: .bold)
+            let center = CGPoint(x: ann.rect.midX, y: ann.rect.midY)
+            let label = ann.formattedStepLabel
+            let fontSize = max(12, side * (label.count > 2 ? 0.38 : 0.50))
+            let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
+            let fgNSColor = ann.stepStyle == .ring
+                ? (NSColor(cgColor: ann.strokeColor.cgColor) ?? NSColor.systemRed)
+                : ann.strokeColor.contrastNSColor
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: NSColor.white
+                .foregroundColor: fgNSColor
             ]
             let sz = (label as NSString).size(withAttributes: attrs)
+
+            let badgeRect: CGRect
+            if ann.stepStyle == .pill {
+                let w = max(side * 1.35, sz.width + side * 0.65)
+                badgeRect = CGRect(x: center.x - w / 2, y: center.y - side / 2, width: w, height: side)
+            } else {
+                badgeRect = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
+            }
+
+            // Optional tail pointer (drawn beneath badge)
+            if let tailWorld = ann.stepTailPoint {
+                let tail = ann.toLocal(tailWorld)
+                let dx = tail.x - center.x
+                let dy = tail.y - center.y
+                let dist = hypot(dx, dy)
+                if dist > side * 0.55 {
+                    let angle = atan2(dy, dx)
+                    let perpX = -sin(angle)
+                    let perpY = cos(angle)
+                    let baseW = max(4, side * 0.22)
+                    let p1 = CGPoint(x: center.x + perpX * baseW, y: center.y + perpY * baseW)
+                    let p2 = CGPoint(x: center.x - perpX * baseW, y: center.y - perpY * baseW)
+                    ctx.saveGState()
+                    ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 4, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.28))
+                    ctx.setFillColor(ann.strokeColor.cgColor)
+                    ctx.beginPath()
+                    ctx.move(to: p1)
+                    ctx.addLine(to: tail)
+                    ctx.addLine(to: p2)
+                    ctx.closePath()
+                    ctx.fillPath()
+                    ctx.restoreGState()
+                }
+            }
+
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 5, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.34))
+            ctx.setLineDash(phase: 0, lengths: [])
+
+            switch ann.stepStyle {
+            case .filled:
+                ctx.setFillColor(ann.strokeColor.cgColor)
+                ctx.fillEllipse(in: badgeRect)
+                ctx.restoreGState()
+                ctx.setLineWidth(1.75)
+                ctx.setStrokeColor(ann.strokeColor.contrastCGColor)
+                ctx.strokeEllipse(in: badgeRect.insetBy(dx: 0.9, dy: 0.9))
+
+            case .ring:
+                ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92))
+                ctx.fillEllipse(in: badgeRect)
+                ctx.restoreGState()
+                let ringW = max(2.5, side * 0.11)
+                ctx.setLineWidth(ringW)
+                ctx.setStrokeColor(ann.strokeColor.cgColor)
+                ctx.strokeEllipse(in: badgeRect.insetBy(dx: ringW / 2, dy: ringW / 2))
+
+            case .square:
+                let cr = side * 0.24
+                let path = CGPath(roundedRect: badgeRect, cornerWidth: cr, cornerHeight: cr, transform: nil)
+                ctx.setFillColor(ann.strokeColor.cgColor)
+                ctx.addPath(path)
+                ctx.fillPath()
+                ctx.restoreGState()
+                ctx.setLineWidth(1.75)
+                ctx.setStrokeColor(ann.strokeColor.contrastCGColor)
+                let inner = CGPath(roundedRect: badgeRect.insetBy(dx: 0.9, dy: 0.9), cornerWidth: max(2, cr - 1), cornerHeight: max(2, cr - 1), transform: nil)
+                ctx.addPath(inner)
+                ctx.strokePath()
+
+            case .pill:
+                let cr = side * 0.5
+                let path = CGPath(roundedRect: badgeRect, cornerWidth: cr, cornerHeight: cr, transform: nil)
+                ctx.setFillColor(ann.strokeColor.cgColor)
+                ctx.addPath(path)
+                ctx.fillPath()
+                ctx.restoreGState()
+                ctx.setLineWidth(1.75)
+                ctx.setStrokeColor(ann.strokeColor.contrastCGColor)
+                let inner = CGPath(roundedRect: badgeRect.insetBy(dx: 0.9, dy: 0.9), cornerWidth: max(2, cr - 1), cornerHeight: max(2, cr - 1), transform: nil)
+                ctx.addPath(inner)
+                ctx.strokePath()
+            }
+
             let textRect = CGRect(
-                x: circleRect.midX - sz.width / 2,
-                y: circleRect.midY - sz.height / 2,
+                x: badgeRect.midX - sz.width / 2,
+                y: badgeRect.midY - sz.height / 2,
                 width: sz.width,
                 height: sz.height
             )
@@ -490,5 +566,49 @@ enum AnnotationRenderer {
             }
         }
         return rects
+    }
+
+    static func detectUIElements(in image: NSImage, completion: @escaping ([CGRect]) -> Void) {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            completion([])
+            return
+        }
+        let imgSize = image.size
+        DispatchQueue.global(qos: .userInitiated).async {
+            var rects: [CGRect] = []
+            let rectReq = VNDetectRectanglesRequest()
+            rectReq.maximumObservations = 40
+            rectReq.minimumConfidence = 0.5
+            rectReq.minimumSize = 0.02
+
+            let textReq = VNRecognizeTextRequest()
+            textReq.recognitionLevel = .fast
+            textReq.usesLanguageCorrection = false
+
+            let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+            try? handler.perform([rectReq, textReq])
+
+            for obs in rectReq.results ?? [] {
+                let b = obs.boundingBox
+                rects.append(CGRect(
+                    x: b.minX * imgSize.width,
+                    y: (1.0 - b.maxY) * imgSize.height,
+                    width: b.width * imgSize.width,
+                    height: b.height * imgSize.height
+                ))
+            }
+            for obs in textReq.results ?? [] {
+                let b = obs.boundingBox
+                rects.append(CGRect(
+                    x: b.minX * imgSize.width,
+                    y: (1.0 - b.maxY) * imgSize.height,
+                    width: b.width * imgSize.width,
+                    height: b.height * imgSize.height
+                ))
+            }
+            DispatchQueue.main.async {
+                completion(rects)
+            }
+        }
     }
 }

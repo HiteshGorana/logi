@@ -92,8 +92,12 @@ struct ScreenshotEditorView: View {
     @State private var showBeautifyPopover: Bool = false
     @State private var showExportPopover: Bool = false
     @State private var showStyleMorePopover: Bool = false
+    @State private var showStepLegendPopover: Bool = false
+    @State private var showClearStepsConfirm: Bool = false
     @State private var showDiscardConfirm: Bool = false
     @State private var pendingActionAfterDiscard: (() -> Void)? = nil
+    @State private var isBoardMode: Bool = false
+    @StateObject private var boardStore = BoardStore()
     @AppStorage("ss.exportCopyAndClose") private var persistedCopyAndClose: Bool = false
     @AppStorage("ss.canvasBackdrop") private var canvasBackdropRaw: String = "neutral"
 
@@ -153,6 +157,18 @@ struct ScreenshotEditorView: View {
     }
 
     var body: some View {
+        Group {
+            if isBoardMode {
+                BoardEditorView(board: boardStore) {
+                    isBoardMode = false
+                }
+            } else {
+                singleEditorBody
+            }
+        }
+    }
+
+    private var singleEditorBody: some View {
         VStack(spacing: 0) {
             if chromeVisible {
                 topToolbar
@@ -257,6 +273,15 @@ struct ScreenshotEditorView: View {
             }
         } message: {
             Text("Your current annotations haven't been saved yet.")
+        }
+        .alert("Clear all steps?", isPresented: $showClearStepsConfirm) {
+            Button("Clear Steps", role: .destructive) {
+                store.clearSteps()
+                showToast("Cleared steps")
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Remove all step markers from this screenshot?")
         }
         .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
             handleDrop(providers: providers)
@@ -371,6 +396,25 @@ struct ScreenshotEditorView: View {
                 .popover(isPresented: $showLayersPopover, arrowEdge: .bottom) {
                     layersPopover
                 }
+
+                Button {
+                    if boardStore.cards.isEmpty {
+                        boardStore.addCard(image: baseImage, annotations: store.annotations)
+                    }
+                    isBoardMode = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "rectangle.3.group")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("Board")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: 28)
+                }
+                .buttonStyle(BorderlessHoverButtonStyle())
+                .help("Open Board Mode (multi-screenshot canvas)")
+                .accessibilityLabel("Board Mode")
 
                 if !recents.urls.isEmpty {
                     Menu {
@@ -730,23 +774,91 @@ struct ScreenshotEditorView: View {
                                      onSelect: { store.setStrokeColor($0) },
                                      onPick: { store.setStrokeColor($0, recordUndo: false) })
                     Divider().frame(height: 18)
+
+                    Picker("", selection: Binding(
+                        get: { store.stepStyle },
+                        set: { store.setStepStyle($0) }
+                    )) {
+                        ForEach(StepStyle.allCases) { s in Text(s.label).tag(s) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 196)
+
+                    Picker("", selection: Binding(
+                        get: { store.stepFormat },
+                        set: { store.setStepFormat($0) }
+                    )) {
+                        ForEach(StepFormat.allCases) { f in Text(f.label).tag(f) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 118)
+
+                    Divider().frame(height: 18)
                     HStack(spacing: 5) {
                         Text("Size")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(DS.secondaryText(for: scheme))
-                        Slider(value: $store.stepSize, in: 22...56)
-                            .tint(.accentColor)
-                            .frame(width: 80)
+                        Slider(value: Binding(
+                            get: { store.stepSize },
+                            set: { store.setStepSize($0, imageSize: baseImage.size, recordUndo: false) }
+                        ), in: 20...64, onEditingChanged: { editing in
+                            if editing { store.beginInteractiveEdit() } else { store.commitInteractiveEdit() }
+                        })
+                        .tint(.accentColor)
+                        .frame(width: 72)
                         Text("\(Int(store.stepSize.rounded()))")
                             .font(.system(size: 11, design: .monospaced))
                             .frame(width: 22, alignment: .trailing)
                     }
+
                     Divider().frame(height: 18)
-                    Stepper("Next: \(store.nextStepCounter)", value: $store.nextStepCounter, in: 1...99)
-                        .font(.system(size: 11.5, design: .monospaced))
-                    Button("Reset") { store.resetStepCounter() }
+                    Menu("Seq \(store.stepSequence)") {
+                        ForEach(1...5, id: \.self) { seq in
+                            Button("Sequence \(seq)") { store.setStepSequence(seq) }
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+
+                    Text("Next: \(store.stepFormat.format(store.nextStepCounter))")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color.accentColor)
+
+                    Stepper("Start \(store.stepStartAt)", value: Binding(
+                        get: { store.stepStartAt },
+                        set: { store.setStepStartAt($0) }
+                    ), in: 1...99)
+                    .font(.system(size: 11, design: .monospaced))
+
+                    Toggle("Snap UI", isOn: Binding(
+                        get: { store.stepSnapToUI },
+                        set: { enabled in
+                            store.stepSnapToUI = enabled
+                            if enabled && store.detectedUIRects.isEmpty {
+                                AnnotationRenderer.detectUIElements(in: baseImage) { rects in
+                                    store.detectedUIRects = rects
+                                    showToast("Snap UI: \(rects.count) elements")
+                                }
+                            }
+                        }
+                    ))
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11))
+
+                    Button("Legend (\(store.allStepAnnotations.count))") { showStepLegendPopover.toggle() }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .popover(isPresented: $showStepLegendPopover, arrowEdge: .bottom) {
+                            stepLegendPopover
+                        }
+
+                    if !store.allStepAnnotations.isEmpty {
+                        Button("Clear steps", role: .destructive) { showClearStepsConfirm = true }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
 
                 case .blur:
                     Picker("", selection: Binding(
@@ -1185,6 +1297,71 @@ struct ScreenshotEditorView: View {
         .frame(width: 260)
     }
 
+    private var stepLegendPopover: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Step Legend").font(.headline)
+                Spacer()
+                Button("Copy Markdown") {
+                    let md = store.exportStepLegendMarkdown()
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(md, forType: .string)
+                    showToast("Copied Markdown Legend")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(store.allStepAnnotations.isEmpty)
+            }
+            if store.allStepAnnotations.isEmpty {
+                Text("Click empty space with Step tool to add steps.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                ScrollView {
+                    VStack(spacing: 6) {
+                        let steps = store.allStepAnnotations
+                        ForEach(Array(steps.enumerated()), id: \.element.id) { idx, step in
+                            HStack(spacing: 6) {
+                                Text(step.formattedStepLabel)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 22, height: 22)
+                                    .background(Circle().fill(step.strokeColor.swiftUIColor))
+                                TextField("Caption…", text: Binding(
+                                    get: { step.stepCaption },
+                                    set: { store.setStepCaption(step.id, caption: $0) }
+                                ))
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11.5))
+
+                                Button {
+                                    if idx > 0 { store.reorderStep(fromID: step.id, toID: steps[idx - 1].id) }
+                                } label: {
+                                    Image(systemName: "arrow.up").font(.system(size: 10))
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(idx == 0)
+
+                                Button {
+                                    if idx + 1 < steps.count { store.reorderStep(fromID: step.id, toID: steps[idx + 1].id) }
+                                } label: {
+                                    Image(systemName: "arrow.down").font(.system(size: 10))
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(idx + 1 >= steps.count)
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 240)
+            }
+        }
+        .padding(12)
+        .frame(width: 320)
+    }
+
     private var layersPopover: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -1517,8 +1694,18 @@ struct ScreenshotEditorView: View {
                 switch event.keyCode {
                 case 51, 117:
                     if !store.selectedIDs.isEmpty { store.deleteSelected(); return nil }
-                case 53:
+                case 36: // Return
+                    if store.activeTool == .step {
+                        store.activeTool = .select
+                        return nil
+                    }
+                case 53: // Esc
                     if cropRect != nil { cropRect = nil; return nil }
+                    if store.activeTool == .step {
+                        store.activeTool = .select
+                        store.select(nil)
+                        return nil
+                    }
                     if !store.selectedIDs.isEmpty { store.select(nil); return nil }
                 case 123:
                     if !store.selectedIDs.isEmpty { store.nudgeSelected(dx: -step, dy: 0); return nil }
@@ -1581,6 +1768,8 @@ private struct ScreenshotCanvasView: View {
         case resizing(id: UUID, handle: ResizeHandle, origRect: CGRect, origRotation: CGFloat)
         case rotating(id: UUID, center: CGPoint, startAngle: CGFloat, origRotation: CGFloat)
         case creating(id: UUID, startImg: CGPoint, rawPoints: [CGPoint])
+        case pendingStep(startImg: CGPoint, startRaw: CGPoint, currentImg: CGPoint, currentRaw: CGPoint)
+        case pullingStepTail(id: UUID)
         case cropping(startImg: CGPoint)
     }
 
@@ -1759,6 +1948,11 @@ private struct ScreenshotCanvasView: View {
             }
 
             if optionHeld {
+                if let ann = store.annotations.first(where: { $0.id == hitID }), ann.kind == .step {
+                    store.beginInteractiveEdit()
+                    dragMode = .pullingStepTail(id: hitID)
+                    return
+                }
                 _ = store.duplicateSelected(offset: 0)
             }
 
@@ -1823,13 +2017,9 @@ private struct ScreenshotCanvasView: View {
         }
 
         if kind == .step {
-            let side = store.stepSize
-            ann.rect = CGRect(x: pt.x - side / 2, y: pt.y - side / 2, width: side, height: side)
-            store.nextStepCounter += 1
-            store.annotations.append(ann)
-            store.select(ann.id)
-            store.commitInteractiveEdit()
-            dragMode = .none
+            // Place on click only (mouse-up with movement < 3px), or pull tail on drag.
+            // Fixed marker size from slider, scaled to image resolution; never derived from drag distance.
+            dragMode = .pendingStep(startImg: pt, startRaw: rawLoc, currentImg: pt, currentRaw: rawLoc)
             return
         }
 
@@ -1926,6 +2116,14 @@ private struct ScreenshotCanvasView: View {
                 height: newLocalRect.height
             )
 
+        case .pendingStep(let startImg, let startRaw, _, _):
+            dragMode = .pendingStep(startImg: startImg, startRaw: startRaw, currentImg: pt, currentRaw: rawLoc)
+
+        case .pullingStepTail(let id):
+            if let idx = store.annotations.firstIndex(where: { $0.id == id }) {
+                store.annotations[idx].stepTailPoint = pt
+            }
+
         case .creating(let id, let startImg, var rawPoints):
             guard let idx = store.annotations.firstIndex(where: { $0.id == id }) else { return }
             let kind = store.annotations[idx].kind
@@ -1955,6 +2153,42 @@ private struct ScreenshotCanvasView: View {
     }
 
     private func endDrag() {
+        if case .pendingStep(let startImg, let startRaw, let currentImg, let currentRaw) = dragMode {
+            let screenDist = hypot(currentRaw.x - startRaw.x, currentRaw.y - startRaw.y)
+            var placePt = startImg
+            if store.stepSnapToUI {
+                var bestDist: CGFloat = 28
+                for r in store.detectedUIRects {
+                    let c = CGPoint(x: r.midX, y: r.midY)
+                    let d = hypot(placePt.x - c.x, placePt.y - c.y)
+                    if d < bestDist {
+                        bestDist = d
+                        placePt = c
+                    }
+                }
+            }
+            let side = store.resolvedStepDiameter(for: baseImage.size)
+            let tail: CGPoint? = screenDist >= 3.0 ? currentImg : nil
+            let ann = Annotation(
+                kind: .step,
+                rect: CGRect(x: placePt.x - side / 2, y: placePt.y - side / 2, width: side, height: side),
+                strokeColor: store.strokeColor,
+                fillColor: store.fillColor,
+                hasFill: store.hasFill,
+                strokeWidth: store.strokeWidth,
+                stepNumber: store.nextStepCounter,
+                stepStyle: store.stepStyle,
+                stepFormat: store.stepFormat,
+                stepSequence: store.stepSequence,
+                stepTailPoint: tail
+            )
+            store.annotations.append(ann)
+            store.renumberSteps()
+            store.select(ann.id)
+            store.commitInteractiveEdit()
+            dragMode = .none
+            return
+        }
         if case .creating(let id, _, _) = dragMode,
            let idx = store.annotations.firstIndex(where: { $0.id == id }) {
             let r = store.annotations[idx].rect
