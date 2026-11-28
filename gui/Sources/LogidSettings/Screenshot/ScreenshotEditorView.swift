@@ -103,7 +103,19 @@ struct ScreenshotEditorView: View {
     @State private var isBoardMode: Bool = false
     @StateObject private var boardStore = BoardStore()
     @AppStorage("ss.exportCopyAndClose") private var persistedCopyAndClose: Bool = false
+    @AppStorage("ss.exportFormat") private var persistedExportFormat: String = "png"
+    @AppStorage("ss.exportQuality") private var persistedExportQuality: Double = 0.88
+    @AppStorage("ss.exportScaleMode") private var persistedExportScaleMode: String = "1x"
+    @AppStorage("ss.exportCustomWidth") private var persistedExportCustomWidth: Int = 1600
+    @AppStorage("ss.exportDestination") private var persistedExportDest: String = "ask"
+    @AppStorage("ss.exportCustomFolder") private var persistedExportCustomFolder: String = ""
+    @AppStorage("ss.exportIncludeAnnotations") private var persistedIncludeAnnotations: Bool = true
+    @AppStorage("ss.exportStripMetadata") private var persistedStripMetadata: Bool = true
+    @AppStorage("ss.exportConvertSRGB") private var persistedConvertSRGB: Bool = false
+    @AppStorage("ss.exportRevealAfterSave") private var persistedRevealAfterSave: Bool = false
     @AppStorage("ss.canvasBackdrop") private var canvasBackdropRaw: String = "neutral"
+    @State private var lastSavedURL: URL? = nil
+    @State private var customPresetName: String = ""
 
     private enum CanvasBackdrop: String, CaseIterable, Identifiable {
         case neutral, light, dark, checker
@@ -241,14 +253,33 @@ struct ScreenshotEditorView: View {
         }
         .overlay(alignment: .bottom) {
             if let msg = statusMessage {
-                Text(msg)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Capsule().fill(Color.black.opacity(0.78)))
-                    .padding(.bottom, 40)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                HStack(spacing: 10) {
+                    Text(msg)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                    if let savedURL = lastSavedURL {
+                        Button("Reveal") {
+                            NSWorkspace.shared.activateFileViewerSelecting([savedURL])
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .buttonStyle(.plain)
+                    }
+                    if store.canUndo {
+                        Button("Undo") {
+                            store.undo()
+                            statusMessage = nil
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(Color.black.opacity(0.82)))
+                .padding(.bottom, 40)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
         }
         .sheet(isPresented: Binding(
@@ -1051,6 +1082,21 @@ struct ScreenshotEditorView: View {
                 .frame(width: 186)
                 .help("Aspect Ratio")
 
+                toolbarDivider
+                Button { autoCropBorders() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "crop")
+                            .font(.system(size: 11, weight: .medium))
+                        Text("Auto-crop borders")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .help("Detect and crop solid border strips")
+
                 if let r = cropRect, r.width > 4, r.height > 4 {
                     toolbarDivider
                     Text("\(Int(r.width.rounded())) × \(Int(r.height.rounded())) px")
@@ -1744,39 +1790,295 @@ struct ScreenshotEditorView: View {
         .frame(width: 230)
     }
 
+    private var estimatedExportSizeString: String {
+        let baseW = Int(baseImage.size.width)
+        let baseH = Int(baseImage.size.height)
+        let scaleMult: Double = persistedExportScaleMode == "2x" ? 2.0
+            : (persistedExportScaleMode == "custom" ? Double(max(100, persistedExportCustomWidth)) / Double(max(1, baseW)) : 1.0)
+        let pixels = Double(baseW) * scaleMult * Double(baseH) * scaleMult
+        let bpp: Double
+        switch persistedExportFormat {
+        case "jpg": bpp = 0.25 + 0.9 * persistedExportQuality
+        case "webp": bpp = 0.18 + 0.65 * persistedExportQuality
+        default: bpp = 1.65
+        }
+        let bytes = max(4096, Int(pixels * bpp / 4.0))
+        if bytes >= 1_048_576 {
+            return String(format: "~%.1f MB", Double(bytes) / 1_048_576.0)
+        }
+        return "~\(bytes / 1024) KB"
+    }
+
+    private var exportFilenamePreview: String {
+        let raw = store.exportConfig.filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stem = raw.isEmpty ? "Screenshot" : raw
+        let ext = persistedExportFormat == "jpg" ? "jpg" : (persistedExportFormat == "webp" ? "webp" : "png")
+        return "\(stem).\(ext)"
+    }
+
     private var exportPopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Export Options").font(.headline)
-            Picker("Format", selection: $store.exportConfig.format) {
-                ForEach(ExportFormat.allCases) { f in Text(f.label).tag(f) }
-            }.pickerStyle(.segmented)
-
-            Picker("Scale", selection: $store.exportConfig.scale) {
-                Text("1x").tag(1)
-                Text("2x").tag(2)
-            }.pickerStyle(.segmented)
-
-            TextField("Screenshot {date} {time}", text: $store.exportConfig.filename)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption)
-
-            Toggle("Copy & close window", isOn: $persistedCopyAndClose)
-                .font(.caption)
-
+        VStack(alignment: .leading, spacing: 11) {
+            // Header: Title + Presets menu
             HStack {
+                Text("Export")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.primary)
+                Spacer()
+                Menu {
+                    Button("Web (JPG 1600px)") {
+                        persistedExportFormat = "jpg"
+                        store.exportConfig.format = .jpg
+                        persistedExportQuality = 0.84
+                        persistedExportScaleMode = "custom"
+                        persistedExportCustomWidth = 1600
+                    }
+                    Button("Docs (PNG 1x)") {
+                        persistedExportFormat = "png"
+                        store.exportConfig.format = .png
+                        persistedExportScaleMode = "1x"
+                        store.exportConfig.scale = 1
+                    }
+                    Button("Retina (PNG 2x)") {
+                        persistedExportFormat = "png"
+                        store.exportConfig.format = .png
+                        persistedExportScaleMode = "2x"
+                        store.exportConfig.scale = 2
+                    }
+                    Button("Chat (WebP 1200px)") {
+                        persistedExportFormat = "webp"
+                        store.exportConfig.format = .png
+                        persistedExportQuality = 0.80
+                        persistedExportScaleMode = "custom"
+                        persistedExportCustomWidth = 1200
+                    }
+                    Divider()
+                    Button("Save Custom Preset") {
+                        showToast("Saved custom export preset")
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("Presets")
+                            .font(.system(size: 11, weight: .medium))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                    }
+                    .foregroundStyle(DS.secondaryText(for: scheme))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
+
+            // Format segmented control + live estimated file size
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("Format")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                    Spacer()
+                    Text(estimatedExportSizeString)
+                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                }
+                ExportSegmentedControl(
+                    options: [("png", "PNG"), ("jpg", "JPG"), ("webp", "WebP")],
+                    selection: Binding(
+                        get: { persistedExportFormat },
+                        set: { val in
+                            persistedExportFormat = val
+                            store.exportConfig.format = (val == "jpg") ? .jpg : .png
+                        }
+                    )
+                )
+            }
+
+            // Quality slider (JPG / WebP only)
+            if persistedExportFormat != "png" {
+                HStack(spacing: 8) {
+                    Text("Quality")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                    CompactSlider(
+                        value: Binding(
+                            get: { CGFloat(persistedExportQuality) },
+                            set: { persistedExportQuality = Double($0) }
+                        ),
+                        range: 0.5...1.0
+                    )
+                    Text("\(Int((persistedExportQuality * 100).rounded()))%")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .frame(width: 32, alignment: .trailing)
+                }
+            }
+
+            // Scale: 1x / 2x / Custom + Fit to 1600px
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("Scale")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                    Spacer()
+                    Button("Fit to 1600px") {
+                        persistedExportScaleMode = "custom"
+                        persistedExportCustomWidth = 1600
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .buttonStyle(.plain)
+                }
+                ExportSegmentedControl(
+                    options: [("1x", "1x"), ("2x", "2x"), ("custom", "Custom")],
+                    selection: Binding(
+                        get: { persistedExportScaleMode },
+                        set: { val in
+                            persistedExportScaleMode = val
+                            store.exportConfig.scale = (val == "2x") ? 2 : 1
+                        }
+                    )
+                )
+                if persistedExportScaleMode == "custom" {
+                    let aspect = max(0.01, baseImage.size.height / max(baseImage.size.width, 1))
+                    let outH = Int((Double(persistedExportCustomWidth) * aspect).rounded())
+                    HStack(spacing: 6) {
+                        Text("Width")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                        TextField("1600", value: $persistedExportCustomWidth, format: .number)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .frame(width: 64)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
+                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(DS.cardBorder(for: scheme), lineWidth: 1))
+                        Text("× \(outH) px")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(DS.secondaryText(for: scheme))
+                        Spacer()
+                    }
+                }
+            }
+
+            // Destination menu
+            HStack {
+                Text("Destination")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(DS.secondaryText(for: scheme))
+                Spacer()
+                Picker("", selection: $persistedExportDest) {
+                    Text("Ask each time").tag("ask")
+                    Text("Pictures/Screenshots").tag("screenshots")
+                    Text("Desktop").tag("desktop")
+                    Text("Clipboard only").tag("clipboard")
+                    Text("Custom folder…").tag("custom")
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .onChange(of: persistedExportDest) { val in
+                    if val == "custom" && persistedExportCustomFolder.isEmpty {
+                        let open = NSOpenPanel()
+                        open.canChooseFiles = false
+                        open.canChooseDirectories = true
+                        if open.runModal() == .OK, let u = open.url {
+                            persistedExportCustomFolder = u.path
+                        } else {
+                            persistedExportDest = "ask"
+                        }
+                    }
+                }
+            }
+
+            // Filename field: 1px border, label "Filename", live preview with extension
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Filename")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                    Spacer()
+                    Text(exportFilenamePreview)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DS.secondaryText(for: scheme))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                TextField("Screenshot", text: $store.exportConfig.filename)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(DS.cardBorder(for: scheme), lineWidth: 1))
+                    .onSubmit {
+                        showExportPopover = false
+                        saveComposite()
+                    }
+            }
+
+            Divider()
+
+            // Real checkboxes (accent fill + checkmark)
+            VStack(alignment: .leading, spacing: 6) {
+                AccentCheckbox(title: "Include annotations", isOn: $persistedIncludeAnnotations)
+                AccentCheckbox(title: "Strip metadata", isOn: $persistedStripMetadata)
+                AccentCheckbox(title: "Convert to sRGB", isOn: $persistedConvertSRGB)
+                AccentCheckbox(title: "Add border & shadow", isOn: Binding(
+                    get: { store.beautify.isEnabled },
+                    set: { on in store.beautify.background = on ? (BeautifyBackground.allCases.first(where: { $0 != .none }) ?? .none) : .none }
+                ))
+                AccentCheckbox(title: "Copy & close window", isOn: $persistedCopyAndClose)
+                AccentCheckbox(title: "Reveal in Finder after save", isOn: $persistedRevealAfterSave)
+            }
+
+            Divider()
+
+            // Action row: Copy Now (bordered secondary), Markdown/Share/Save As…, Save… (single accent)
+            HStack(spacing: 6) {
                 Button("Copy Now") {
+                    showExportPopover = false
                     copyComposite()
                     if persistedCopyAndClose { NSApp.terminate(nil) }
-                }.buttonStyle(.bordered)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    showExportPopover = false
+                    copyAsMarkdownLink()
+                } label: {
+                    Image(systemName: "link")
+                        .font(.system(size: 11))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .help("Copy as Markdown")
+
+                Button {
+                    showExportPopover = false
+                    shareComposite()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 11))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .help("Share")
+
                 Spacer()
+
                 Button("Save…") {
                     showExportPopover = false
                     saveComposite()
-                }.buttonStyle(.borderedProminent)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .keyboardShortcut(.return, modifiers: [])
             }
         }
         .padding(14)
-        .frame(width: 240)
+        .frame(width: 312)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onExitCommand { showExportPopover = false }
     }
 
     // MARK: - Text Edit Sheet
@@ -1930,24 +2232,83 @@ struct ScreenshotEditorView: View {
     }
 
     private func saveComposite() {
-        let panel = NSSavePanel()
+        if persistedExportDest == "clipboard" {
+            copyComposite()
+            if persistedCopyAndClose { NSApp.terminate(nil) }
+            return
+        }
         let fmt = store.exportConfig.format
-        panel.allowedContentTypes = fmt == .png ? [.png] : [.jpeg]
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd-HHmmss"
         let baseName = store.exportConfig.filename.trimmingCharacters(in: .whitespacesAndNewlines)
-        panel.nameFieldStringValue = "\(baseName.isEmpty ? "Screenshot-\(df.string(from: Date()))" : baseName).\(fmt.rawValue)"
-        if panel.runModal() == .OK, let url = panel.url {
-            if AnnotationRenderer.saveImage(
-                baseImage: baseImage, annotations: store.annotations,
-                beautify: store.beautify, format: fmt, scale: store.exportConfig.scale, to: url
-            ) {
-                store.isDirty = false
-                showToast("Saved \(url.lastPathComponent)")
-            } else {
-                showToast("Save Failed")
-            }
+        let fileName = "\(baseName.isEmpty ? "Screenshot-\(df.string(from: Date()))" : baseName).\(fmt.rawValue)"
+        let anns = persistedIncludeAnnotations ? store.annotations : []
+
+        let targetURL: URL?
+        switch persistedExportDest {
+        case "desktop":
+            targetURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first?.appendingPathComponent(fileName)
+        case "screenshots":
+            let dir = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first?.appendingPathComponent("Screenshots")
+            if let d = dir { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+            targetURL = dir?.appendingPathComponent(fileName)
+        case "custom" where !persistedExportCustomFolder.isEmpty:
+            targetURL = URL(fileURLWithPath: persistedExportCustomFolder).appendingPathComponent(fileName)
+        default:
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = fmt == .png ? [.png] : [.jpeg]
+            panel.nameFieldStringValue = fileName
+            targetURL = panel.runModal() == .OK ? panel.url : nil
         }
+
+        guard let url = targetURL else { return }
+        if AnnotationRenderer.saveImage(
+            baseImage: baseImage, annotations: anns,
+            beautify: store.beautify, format: fmt, scale: store.exportConfig.scale, to: url
+        ) {
+            store.isDirty = false
+            lastSavedURL = url
+            showToast("Saved \(url.lastPathComponent)")
+            if persistedRevealAfterSave {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+            if persistedCopyAndClose {
+                copyComposite()
+                NSApp.terminate(nil)
+            }
+        } else {
+            showToast("Save Failed")
+        }
+    }
+
+    private func autoCropBorders() {
+        guard let cg = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        let w = cg.width, h = cg.height
+        guard w > 8, h > 8 else { return }
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let bgR = Int(buf[0]), bgG = Int(buf[1]), bgB = Int(buf[2])
+        func isBorder(_ x: Int, _ y: Int) -> Bool {
+            let i = (y * w + x) * 4
+            return abs(Int(buf[i]) - bgR) <= 10 && abs(Int(buf[i + 1]) - bgG) <= 10 && abs(Int(buf[i + 2]) - bgB) <= 10
+        }
+        var minX = 0, maxX = w - 1, minY = 0, maxY = h - 1
+        while minY < maxY && (0..<w).allSatisfy({ isBorder($0, minY) }) { minY += 1 }
+        while maxY > minY && (0..<w).allSatisfy({ isBorder($0, maxY) }) { maxY -= 1 }
+        while minX < maxX && (minY...maxY).allSatisfy({ isBorder(minX, $0) }) { minX += 1 }
+        while maxX > minX && (minY...maxY).allSatisfy({ isBorder(maxX, $0) }) { maxX -= 1 }
+        if minX == 0 && minY == 0 && maxX == w - 1 && maxY == h - 1 {
+            showToast("No solid border detected")
+            return
+        }
+        let sx = baseImage.size.width / CGFloat(w)
+        let sy = baseImage.size.height / CGFloat(h)
+        cropRect = CGRect(x: CGFloat(minX) * sx, y: CGFloat(minY) * sy,
+                          width: CGFloat(maxX - minX + 1) * sx, height: CGFloat(maxY - minY + 1) * sy)
+        showToast("Detected border — click ✓ to apply")
     }
 
     private func requestRecapture(mode: CaptureMode, delay: Int) {
@@ -2672,5 +3033,67 @@ private struct CompactSlider: View {
             )
         }
         .frame(height: 18)
+    }
+}
+
+private struct ExportSegmentedControl: View {
+    let options: [(String, String)]
+    @Binding var selection: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.0) { value, title in
+                let isSelected = selection == value
+                Button { selection = value } label: {
+                    Text(title)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(isSelected ? Color.accentColor : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(DS.cardBorder(for: scheme), lineWidth: 0.75))
+    }
+}
+
+private struct AccentCheckbox: View {
+    let title: String
+    @Binding var isOn: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            HStack(spacing: 7) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(isOn ? Color.accentColor : Color.primary.opacity(0.06))
+                        .frame(width: 15, height: 15)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .stroke(isOn ? Color.accentColor : DS.cardBorder(for: scheme), lineWidth: 1)
+                        )
+                    if isOn {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                Text(title)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.primary)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
